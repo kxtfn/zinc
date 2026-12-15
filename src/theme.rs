@@ -53,7 +53,7 @@ const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-const OLD_LIGHT: Tokens = Tokens {
+pub const OLD_LIGHT: Tokens = Tokens {
     bg: hex(0xF7F7F5),
     panel: hex(0xE8E8E5),
     side: hex(0xDDDDD9),
@@ -76,7 +76,7 @@ const OLD_LIGHT: Tokens = Tokens {
     tracksel: hex(0x4D8B91),
 };
 
-const OLD_DARK: Tokens = Tokens {
+pub const OLD_DARK: Tokens = Tokens {
     bg: hex(0x2E2E2D),
     panel: hex(0x393938),
     side: hex(0x262625),
@@ -213,6 +213,15 @@ pub fn setup(ctx: &egui::Context) {
         .entry(FontFamily::Name(SEMIBOLD.into()))
         .or_default()
         .extend(fallback);
+    let icon_family = FontFamily::Name("icons".into());
+    let mut list = fonts.families[&FontFamily::Proportional].clone();
+    if let Some(data) = load("segmdl2.ttf") {
+        fonts
+            .font_data
+            .insert("mdl".into(), Arc::new(FontData::from_owned(data)));
+        list.insert(0, "mdl".into());
+    }
+    fonts.families.insert(icon_family, list);
     ctx.set_fonts(fonts);
 
     ctx.all_styles_mut(|s| {

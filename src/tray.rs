@@ -288,13 +288,9 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 if let Some(&v) = OSD.get() {
                     let popup = HWND(v as _);
                     let s = state.lock().unwrap();
-                    let text = if wp.0 == 0 {
-                        format!("Zinc    •    {}", s.snap.name())
-                    } else {
-                        "Zinc    •    Проверьте устройство".into()
-                    };
+                    position(popup, true);
+                    osd::update(popup, &s);
                     drop(s);
-                    let _ = SetWindowTextW(popup, &HSTRING::from(text));
                     position(popup, true);
                     let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
                     SetTimer(Some(h), 2, 1400, None);
@@ -363,20 +359,7 @@ pub fn run(state: State) {
         let _ = ICON.set(ic.0 as isize);
         let icon_ready = notify(h, NIM_ADD);
         state.lock().unwrap().has_icon = icon_ready;
-        if let Ok(p) = CreateWindowExW(
-            WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            w!("STATIC"),
-            w!("Zinc"),
-            WS_POPUP | WS_BORDER | WINDOW_STYLE(0x201),
-            0,
-            0,
-            380,
-            46,
-            None,
-            None,
-            Some(instance),
-            None,
-        ) {
+        if let Some(p) = osd::create(instance) {
             let _ = OSD.set(p.0 as isize);
         }
         state.lock().unwrap().tray = h.0 as isize;

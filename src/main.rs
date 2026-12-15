@@ -2,7 +2,9 @@
 mod audio;
 mod cli;
 mod eq;
+mod icons;
 mod logo;
+mod osd;
 mod theme;
 mod tray;
 mod ui;
@@ -170,8 +172,8 @@ fn main() {
         },
         viewport: egui::ViewportBuilder::default()
             .with_title("Zinc")
-            .with_inner_size([488., 698.])
-            .with_min_inner_size([404., 420.])
+            .with_inner_size([488., 466.])
+            .with_min_inner_size([404., 300.])
             .with_icon(tray::icon()),
         ..Default::default()
     };

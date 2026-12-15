@@ -274,7 +274,12 @@ impl Engine {
                     continue;
                 };
                 let pid = c2.GetProcessId().unwrap_or(u32::MAX);
-                let (key, name) = identity(pid, &id);
+                let (mut key, name) = identity(pid, &id);
+                if key == id
+                    && let Some(path) = crate::icons::path_for(&id)
+                {
+                    key = path.to_lowercase();
+                }
                 fresh.insert(
                     id.clone(),
                     Session {

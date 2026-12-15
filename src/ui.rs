@@ -3,6 +3,9 @@ use audio::{Row, Snapshot};
 use egui::{Button, RichText, Slider, Ui, Vec2};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::time::{Duration, Instant};
+fn symbol(size: f32) -> egui::FontId {
+    egui::FontId::new(size, egui::FontFamily::Name("icons".into()))
+}
 fn tag(ui: &mut Ui, t: &str) {
     ui.label(
         RichText::new(t)
@@ -28,7 +31,7 @@ fn panel(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
             f(ui);
         });
 }
-fn short_name(name: &str) -> String {
+pub fn short_name(name: &str) -> String {
     let part = name
         .split_once(" (")
         .map(|(_, s)| s.trim_end_matches(')'))
@@ -76,6 +79,8 @@ pub struct App {
     scene: Option<Scene>,
     undo: Option<(Instant, Scene)>,
     audio: Option<std::thread::JoinHandle<()>>,
+    icons: icons::Cache,
+    layout: Option<(usize, usize)>,
     pin: bool,
 }
 impl App {
@@ -125,6 +130,8 @@ impl App {
             scene: None,
             undo: None,
             audio,
+            icons: icons::Cache::new(cc.egui_ctx.clone()),
+            layout: None,
             pin: false,
         }
     }
@@ -218,7 +225,7 @@ impl App {
         if !self.snap.error.is_empty() {
             ui.colored_label(theme::t(ui).amber, &self.snap.error);
         }
-        if self.until > Instant::now() {
+        if self.until > Instant::now() && self.page != 0 {
             ui.label(RichText::new(&self.status).strong());
         }
         ui.add_space(4.);
@@ -233,94 +240,70 @@ impl App {
         let peak = rows.iter().map(|r| r.peak).fold(0., f32::max);
         ui.push_id(key, |ui| {
             ui.horizontal(|ui| {
-                if group
-                    && rows.len() > 1
-                    && ui
-                        .small_button(if self.open.contains(&key.to_string()) {
-                            "−"
-                        } else {
-                            "+"
-                        })
-                        .clicked()
-                {
-                    flip(&mut self.open, key.into())
-                }
-                let title = if rows.len() > 1 {
-                    format!("{name}  ·  {}", rows.len())
+                let t = theme::t(ui);
+                ui.spacing_mut().item_spacing.x = 6.;
+                ui.spacing_mut().button_padding = egui::vec2(4., 2.);
+                ui.set_min_height(28.);
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(22.), egui::Sense::hover());
+                let glyph = if key == "master" {
+                    "\u{e767}"
+                } else if group {
+                    "\u{e71d}"
                 } else {
-                    name.to_string()
+                    "\u{e8a7}"
                 };
-                let width = (ui.available_width() - if group { 94. } else { 53. }).max(70.);
+                if group && let Some(texture) = self.icons.texture(ui, key) {
+                    ui.painter().image(
+                        texture,
+                        r,
+                        egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                        egui::Color32::WHITE,
+                    );
+                } else {
+                    ui.painter().text(
+                        r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        glyph,
+                        symbol(18.),
+                        t.accent,
+                    );
+                }
+                let w = (ui.available_width() * 0.26).clamp(78., 123.);
                 ui.allocate_ui_with_layout(
-                    Vec2::new(width, 22.),
+                    Vec2::new(w, 24.),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        ui.set_min_width(width);
-                        if group {
-                            let (r, _) =
-                                ui.allocate_exact_size(Vec2::splat(22.), egui::Sense::hover());
-                            let shade = theme::t(ui).side;
-                            ui.painter().rect_filled(r, 2., shade);
-                            ui.painter().text(
-                                r.center(),
-                                egui::Align2::CENTER_CENTER,
-                                name.chars()
-                                    .next()
-                                    .unwrap_or('?')
-                                    .to_uppercase()
-                                    .to_string(),
-                                theme::semibold(12.),
-                                theme::t(ui).text,
-                            );
+                        ui.set_min_width(w);
+                        if group && rows.len() > 1 {
+                            let expanded = self.open.iter().any(|k| k == key);
+                            if ui
+                                .small_button(if expanded { "−" } else { "+" })
+                                .on_hover_text("Показать сессии")
+                                .clicked()
+                            {
+                                flip(&mut self.open, key.into())
+                            }
                         }
+                        let display = if key == "master" {
+                            short_name(name)
+                        } else if group && rows.len() > 1 {
+                            format!("{name} · {}", rows.len())
+                        } else {
+                            name.to_owned()
+                        };
                         ui.add(
-                            egui::Label::new(RichText::new(title).font(theme::semibold(12.5)))
-                                .truncate(),
+                            egui::Label::new(
+                                RichText::new(display)
+                                    .color(if mute { t.weak } else { t.text })
+                                    .font(theme::semibold(12.5)),
+                            )
+                            .truncate(),
                         )
                         .on_hover_text(name);
                     },
                 );
-                if group {
-                    ui.menu_button("•••", |ui| {
-                        if ui
-                            .button(if self.settings.pinned.contains(&key.to_string()) {
-                                "Открепить"
-                            } else {
-                                "Закрепить"
-                            })
-                            .clicked()
-                        {
-                            flip(&mut self.settings.pinned, key.into());
-                            self.changed();
-                            ui.close()
-                        }
-                        if ui
-                            .button(if self.filter == 2 {
-                                "Вернуть в список"
-                            } else {
-                                "Скрыть"
-                            })
-                            .clicked()
-                        {
-                            flip(&mut self.settings.hidden, key.into());
-                            self.changed();
-                            ui.close()
-                        }
-                        if rows.len() > 1 && ui.button("Выровнять уровни").clicked()
-                        {
-                            self.write(
-                                rows.iter()
-                                    .map(|r| (r.id.clone(), Some(value), None))
-                                    .collect(),
-                            );
-                            ui.close()
-                        }
-                    });
-                }
-                ui.monospace(format!("{value:>3}%"));
-            });
-            ui.horizontal(|ui| {
-                ui.spacing_mut().slider_width = (ui.available_width() - 82.).max(60.);
+                ui.spacing_mut().slider_width =
+                    (ui.available_width() - if group { 110. } else { 79. }).max(48.);
                 let resp = ui.add(
                     Slider::new(&mut value, 0..=100)
                         .show_value(false)
@@ -383,28 +366,108 @@ impl App {
                     ui.painter()
                         .hline(track.left()..=x, track.bottom(), (2., theme::t(ui).load));
                 }
-                if ui
+
+                ui.monospace(format!("{value:>3}%"));
+                let glyph = if mute {
+                    "\u{e74f}"
+                } else if mixed {
+                    "\u{e993}"
+                } else {
+                    "\u{e767}"
+                };
+                let label = if mute {
+                    "Включить звук"
+                } else if mixed {
+                    "Частично заглушено"
+                } else {
+                    "Заглушить"
+                };
+                let response = ui
                     .add_sized(
-                        [72., 26.],
-                        Button::new(if mute {
-                            "Включить"
-                        } else if mixed {
-                            "Частично"
+                        [25., 24.],
+                        Button::new(RichText::new(glyph).font(symbol(15.)).color(if mute {
+                            t.red
                         } else {
-                            "Заглушить"
-                        })
-                        .selected(mute),
+                            t.text
+                        }))
+                        .frame(mute),
                     )
-                    .clicked()
-                {
+                    .on_hover_text(label);
+                response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+                if response.clicked() {
                     self.write(
                         rows.iter()
                             .map(|r| (r.id.clone(), None, Some(!mute)))
                             .collect(),
                     )
                 }
+                if group {
+                    ui.menu_button("•••", |ui| {
+                        if ui
+                            .button(if self.settings.pinned.contains(&key.to_string()) {
+                                "Открепить"
+                            } else {
+                                "Закрепить"
+                            })
+                            .clicked()
+                        {
+                            flip(&mut self.settings.pinned, key.into());
+                            self.changed();
+                            ui.close()
+                        }
+                        if ui
+                            .button(if self.filter == 2 {
+                                "Вернуть в список"
+                            } else {
+                                "Скрыть"
+                            })
+                            .clicked()
+                        {
+                            flip(&mut self.settings.hidden, key.into());
+                            self.changed();
+                            ui.close()
+                        }
+                        if rows.len() > 1 && ui.button("Выровнять уровни").clicked()
+                        {
+                            self.write(
+                                rows.iter()
+                                    .map(|r| (r.id.clone(), Some(value), None))
+                                    .collect(),
+                            );
+                            ui.close()
+                        }
+                    });
+                }
             });
         });
+    }
+    fn fit(&mut self, ui: &Ui, count: usize) {
+        let key = (self.page, count);
+        if self.layout == Some(key) {
+            return;
+        }
+        self.layout = Some(key);
+        let target = match self.page {
+            0 => 270. + count.clamp(1, 11) as f32 * 34.,
+            1 => 320. + count as f32 * 34.,
+            2 => 670.,
+            _ => 585.,
+        };
+        let size = ui
+            .ctx()
+            .input(|i| i.viewport().inner_rect.map(|r| r.size()));
+        if let Some(size) = size {
+            let cap = ui
+                .ctx()
+                .input(|i| i.viewport().monitor_size.map_or(780., |m| m.y * 0.86));
+            let height = target.min(cap).max(300.);
+            if (size.y - height).abs() > 1. {
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        size.x, height,
+                    )));
+            }
+        }
     }
     fn mixer(&mut self, ui: &mut Ui) {
         let snap = self.snap.clone();
@@ -472,6 +535,17 @@ impl App {
             })
             .collect::<Vec<_>>();
         groups.sort_by_key(|(k, r)| (!self.settings.pinned.contains(k), r[0].name.to_lowercase()));
+        let count = groups
+            .iter()
+            .map(|(key, rs)| {
+                1 + if self.open.contains(key) && rs.len() > 1 {
+                    rs.len()
+                } else {
+                    0
+                }
+            })
+            .sum::<usize>();
+        self.fit(ui, count);
         egui::ScrollArea::vertical()
             .id_salt("sessions")
             .auto_shrink([false, false])
@@ -480,8 +554,13 @@ impl App {
                     ui.label("Нет подходящих сессий на этом выходе");
                 }
                 for (k, rows) in groups {
-                    ui.separator();
-                    let label = if k == rows[0].id {
+                    ui.painter().hline(
+                        ui.available_rect_before_wrap().x_range(),
+                        ui.cursor().top(),
+                        (1., theme::t(ui).sep),
+                    );
+                    ui.add_space(2.);
+                    let label = if k == rows[0].id && rows[0].pid > 0 {
                         format!("{}  ·  PID {}", rows[0].name, rows[0].pid)
                     } else {
                         rows[0].name.clone()
@@ -794,7 +873,12 @@ impl App {
             self.apply(s)
         }
         ui.separator();
-        tag(ui, "ТРЕЙ И КЛАВИШИ");
+        ui.horizontal(|ui| {
+            tag(ui, "ТРЕЙ И КЛАВИШИ");
+            if ui.small_button("Проверить уведомление").clicked() {
+                tray::post(self.state.lock().unwrap().tray, WM_APP + 4);
+            }
+        });
         if ui
             .checkbox(
                 &mut self.settings.swap,
@@ -934,19 +1018,31 @@ impl eframe::App for App {
                         ..Default::default()
                     }),
                     rows: [
-                        ("Browser", 48, 0.12),
+                        ("Chrome", 48, 0.12),
                         ("Discord", 80, 0.43),
                         ("Discord", 40, 0.),
-                        ("Music", 32, 0.04),
-                        ("Player", 62, 0.04),
+                        ("Steam", 32, 0.04),
+                        ("Telegram", 62, 0.04),
                         ("System", 16, 0.),
-                        ("Voice", 72, 0.24),
+                        ("Zinc", 72, 0.24),
                     ]
                     .into_iter()
                     .enumerate()
                     .map(|(i, (name, level, peak))| Row {
                         name: name.into(),
-                        key: name.into(),
+                        key: match name {
+                            "System" => "system".into(),
+                            "Zinc" => std::env::current_exe()
+                                .unwrap_or_default()
+                                .display()
+                                .to_string(),
+                            _ => self
+                                .snap
+                                .rows
+                                .iter()
+                                .find(|r| r.name.eq_ignore_ascii_case(name))
+                                .map_or_else(|| name.into(), |r| r.key.clone()),
+                        },
                         id: i.to_string(),
                         level,
                         peak,
@@ -1040,11 +1136,15 @@ impl eframe::App for App {
                 ui.painter().text(
                     bar.left_center() + egui::vec2(6., 0.),
                     egui::Align2::LEFT_CENTER,
-                    format!(
-                        "Выходы: {}    /    Сессии: {}",
-                        self.snap.devices.len(),
-                        self.snap.rows.len()
-                    ),
+                    if self.page == 0 && self.until > Instant::now() {
+                        self.status.chars().take(43).collect::<String>()
+                    } else {
+                        format!(
+                            "Выходы: {}    /    Сессии: {}",
+                            self.snap.devices.len(),
+                            self.snap.rows.len()
+                        )
+                    },
                     egui::FontId::proportional(11.5),
                     t.weak,
                 );
@@ -1063,6 +1163,9 @@ impl eframe::App for App {
                 ui.spacing_mut().item_spacing = Vec2::new(5., 4.);
                 ui.spacing_mut().button_padding = Vec2::new(7., 3.);
                 self.header(ui);
+                if self.page != 0 {
+                    self.fit(ui, self.snap.inputs.len() + self.snap.devices.len())
+                }
                 if self.page == 0 {
                     self.mixer(ui)
                 } else {
