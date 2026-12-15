@@ -1,19 +1,13 @@
 use super::*;
 use audio::{Row, Snapshot};
-use egui::{Button, Color32, RichText, Slider, Ui, Vec2};
+use egui::{Button, RichText, Slider, Ui, Vec2};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::time::{Duration, Instant};
-const BLUE: Color32 = Color32::from_rgb(62, 82, 218);
 fn tag(ui: &mut Ui, t: &str) {
     ui.label(
         RichText::new(t)
-            .size(12.)
-            .color(if ui.visuals().dark_mode {
-                Color32::LIGHT_BLUE
-            } else {
-                BLUE
-            })
-            .strong(),
+            .font(theme::semibold(11.5))
+            .color(theme::t(ui).accent),
     );
 }
 fn flip(v: &mut Vec<String>, k: String) {
@@ -25,13 +19,10 @@ fn flip(v: &mut Vec<String>, k: String) {
 }
 fn panel(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
-        .fill(if ui.visuals().dark_mode {
-            Color32::from_rgb(40, 44, 55)
-        } else {
-            Color32::from_rgb(242, 245, 251)
-        })
-        .corner_radius(12)
-        .inner_margin(12)
+        .fill(theme::t(ui).panel)
+        .stroke((1., theme::t(ui).line))
+        .corner_radius(2)
+        .inner_margin(8)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             f(ui);
@@ -53,15 +44,19 @@ fn short_name(name: &str) -> String {
         .to_owned()
 }
 fn tab(ui: &mut Ui, sel: bool, text: &str, w: f32) -> bool {
-    let t = RichText::new(text).size(14.);
-    let b = if sel {
-        Button::new(t.color(Color32::WHITE)).fill(BLUE)
-    } else {
-        Button::new(t)
-    };
-    ui.add_sized([w, 33.], b.corner_radius(8).truncate())
-        .on_hover_text(text)
-        .clicked()
+    let t = theme::t(ui);
+    let b = Button::new(
+        RichText::new(text)
+            .font(theme::semibold(12.5))
+            .color(if sel { t.accent } else { t.text }),
+    )
+    .selected(sel);
+    let r = ui.add_sized([w, 28.], b.truncate());
+    if sel {
+        ui.painter()
+            .hline(r.rect.x_range(), r.rect.bottom() - 1., (2., t.accent));
+    }
+    r.on_hover_text(text).clicked()
 }
 pub struct App {
     state: State,
@@ -85,30 +80,14 @@ pub struct App {
 }
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
-        let mut fonts = egui::FontDefinitions::default();
-        if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/segoeui.ttf") {
-            fonts
-                .font_data
-                .insert("segoe".into(), Arc::new(egui::FontData::from_owned(bytes)));
-            fonts
-                .families
-                .get_mut(&egui::FontFamily::Proportional)
-                .unwrap()
-                .insert(0, "segoe".into());
-            if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/seguisym.ttf") {
-                fonts.font_data.insert(
-                    "symbols".into(),
-                    Arc::new(egui::FontData::from_owned(bytes)),
-                );
-                fonts
-                    .families
-                    .get_mut(&egui::FontFamily::Proportional)
-                    .unwrap()
-                    .push("symbols".into());
-            }
-            cc.egui_ctx.set_fonts(fonts)
-        }
+        theme::setup(&cc.egui_ctx);
         let settings = Settings::load();
+        theme::palette(&cc.egui_ctx, settings.instrument);
+        cc.egui_ctx.set_theme(if settings.dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
         let (tx, rx) = std::sync::mpsc::channel();
         let state = Arc::new(Mutex::new(Shared {
             settings: settings.clone(),
@@ -176,14 +155,26 @@ impl App {
     }
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::hover());
-            ui.painter().rect_filled(r, 9., BLUE);
-            for (i, h) in [5., 10., 7., 12.].iter().enumerate() {
-                let x = r.left() + 7. + 6. * i as f32;
-                ui.painter()
-                    .vline(x, r.center().y - h..=r.center().y + h, (3., Color32::WHITE));
-            }
-            ui.label(RichText::new("Zinc").size(23.).strong());
+            let t = theme::t(ui);
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(30.), egui::Sense::hover());
+            ui.painter()
+                .rect_stroke(r, 2., (1.5, t.text), egui::StrokeKind::Inside);
+            ui.painter().text(
+                r.left_top() + egui::vec2(4., 1.),
+                egui::Align2::LEFT_TOP,
+                "30",
+                theme::semibold(8.),
+                t.accent,
+            );
+            ui.painter().text(
+                r.center() + egui::vec2(0., 3.),
+                egui::Align2::CENTER_CENTER,
+                "Zn",
+                theme::semibold(16.),
+                t.text,
+            );
+            ui.label(RichText::new("Zinc").font(theme::semibold(17.)));
+            ui.colored_label(t.faint, " /  Микшер громкости");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let icon = self.state.lock().unwrap().has_icon;
                 if ui
@@ -225,7 +216,7 @@ impl App {
             }
         });
         if !self.snap.error.is_empty() {
-            ui.colored_label(Color32::from_rgb(216, 116, 42), &self.snap.error);
+            ui.colored_label(theme::t(ui).amber, &self.snap.error);
         }
         if self.until > Instant::now() {
             ui.label(RichText::new(&self.status).strong());
@@ -268,13 +259,8 @@ impl App {
                         if group {
                             let (r, _) =
                                 ui.allocate_exact_size(Vec2::splat(22.), egui::Sense::hover());
-                            let shade = [
-                                BLUE,
-                                Color32::from_rgb(28, 139, 112),
-                                Color32::from_rgb(134, 81, 192),
-                                Color32::from_rgb(17, 119, 178),
-                            ][name.len() % 4];
-                            ui.painter().rect_filled(r, 6., shade);
+                            let shade = theme::t(ui).side;
+                            ui.painter().rect_filled(r, 2., shade);
                             ui.painter().text(
                                 r.center(),
                                 egui::Align2::CENTER_CENTER,
@@ -283,12 +269,13 @@ impl App {
                                     .unwrap_or('?')
                                     .to_uppercase()
                                     .to_string(),
-                                egui::FontId::proportional(14.),
-                                Color32::WHITE,
+                                theme::semibold(12.),
+                                theme::t(ui).text,
                             );
                         }
                         ui.add(
-                            egui::Label::new(RichText::new(title).size(15.).strong()).truncate(),
+                            egui::Label::new(RichText::new(title).font(theme::semibold(12.5)))
+                                .truncate(),
                         )
                         .on_hover_text(name);
                     },
@@ -389,13 +376,12 @@ impl App {
                     self.drag = None
                 }
                 let track = resp.rect;
+                ui.painter()
+                    .hline(track.x_range(), track.bottom(), (2., theme::t(ui).track));
                 let x = track.left() + peak.sqrt().clamp(0., 1.) * track.width();
                 if !mute && peak > 0.0001 {
-                    ui.painter().hline(
-                        track.left()..=x,
-                        track.bottom(),
-                        (2., Color32::from_rgb(25, 182, 132)),
-                    );
+                    ui.painter()
+                        .hline(track.left()..=x, track.bottom(), (2., theme::t(ui).load));
                 }
                 if ui
                     .add_sized(
@@ -448,21 +434,17 @@ impl App {
             ui.horizontal(|ui| {
                 for d in dev.iter().take(3) {
                     let short = short_name(&d.name);
-                    let b = Button::new(RichText::new(short).size(14.).color(
-                        if d.id == snap.output {
-                            Color32::WHITE
-                        } else {
-                            ui.visuals().text_color()
-                        },
-                    ))
-                    .fill(if d.id == snap.output {
-                        BLUE
-                    } else {
-                        ui.visuals().widgets.inactive.bg_fill
-                    })
-                    .corner_radius(8)
+                    let t = theme::t(ui);
+                    let active = d.id == snap.output;
+                    let b = Button::new(
+                        RichText::new(short)
+                            .font(theme::semibold(12.5))
+                            .color(if active { t.seltext } else { t.text }),
+                    )
+                    .selected(active)
+                    .stroke((1., if active { t.accent } else { t.ctl }))
                     .truncate();
-                    if ui.add_sized([w, 35.], b).on_hover_text(&d.name).clicked() {
+                    if ui.add_sized([w, 28.], b).on_hover_text(&d.name).clicked() {
                         self.switch(d.id.clone(), false)
                     }
                 }
@@ -577,6 +559,9 @@ impl App {
     fn eq(&mut self, ui: &mut Ui) {
         let id = self.snap.output.clone();
         let mut p = self.settings.profiles.get(&id).cloned().unwrap_or_default();
+        if std::env::var("ZINC_UI_TEST").as_deref() == Ok("docs") {
+            p = eq::Profile::named(3)
+        }
         let old = p.clone();
         tag(ui, self.snap.name());
         ui.horizontal_wrapped(|ui| {
@@ -597,14 +582,19 @@ impl App {
                         |ui| {
                             ui.set_min_width(w);
                             ui.spacing_mut().slider_width = 138.;
-                            ui.spacing_mut().interact_size.y = w;
+                            ui.spacing_mut().interact_size.y = 22.;
                             ui.small(format!("{:+}", p.bands[i]));
-                            let r = ui.add(
-                                Slider::new(&mut p.bands[i], -12.0..=12.0)
-                                    .vertical()
-                                    .step_by(0.5)
-                                    .show_value(false),
-                            );
+                            let r = ui
+                                .horizontal(|ui| {
+                                    ui.add_space((w - 22.) / 2.);
+                                    ui.add(
+                                        Slider::new(&mut p.bands[i], -12.0..=12.0)
+                                            .vertical()
+                                            .step_by(0.5)
+                                            .show_value(false),
+                                    )
+                                })
+                                .inner;
                             if r.double_clicked() {
                                 p.bands[i] = 0.
                             }
@@ -837,6 +827,19 @@ impl App {
         {
             self.changed()
         }
+        ui.horizontal(|ui| {
+            tag(ui, "ПАЛИТРА");
+            if ui
+                .selectable_value(&mut self.settings.instrument, false, "Graphite")
+                .clicked()
+                || ui
+                    .selectable_value(&mut self.settings.instrument, true, "Instrument")
+                    .clicked()
+            {
+                theme::palette(ui.ctx(), self.settings.instrument);
+                self.changed()
+            }
+        });
         if ui
             .checkbox(&mut self.settings.dark, "Тёмная тема")
             .changed()
@@ -845,7 +848,7 @@ impl App {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ui.weak("Zinc  0.2.0");
+            ui.weak(concat!("Zinc  ", env!("CARGO_PKG_VERSION")));
             if ui.button("Выйти из Zinc").clicked() {
                 self.exit = true
             }
@@ -913,6 +916,57 @@ impl eframe::App for App {
         }
         self.events(ctx);
         if std::env::var_os("ZINC_UI_TEST").is_some() {
+            if std::env::var("ZINC_UI_TEST").as_deref() == Ok("docs") {
+                let dev = |id: &str| audio::Device {
+                    id: id.into(),
+                    name: id.into(),
+                };
+                self.snap = Snapshot {
+                    devices: ["Headphones", "Speakers", "HDMI"].map(dev).to_vec(),
+                    output: "Headphones".into(),
+                    comm: "Headphones".into(),
+                    input: "USB".into(),
+                    inputs: ["USB", "Microphone"].map(dev).to_vec(),
+                    master: Some(Row {
+                        name: "Headphones".into(),
+                        level: 54,
+                        peak: 0.22,
+                        ..Default::default()
+                    }),
+                    rows: [
+                        ("Browser", 48, 0.12),
+                        ("Discord", 80, 0.43),
+                        ("Discord", 40, 0.),
+                        ("Music", 32, 0.04),
+                        ("Player", 62, 0.04),
+                        ("System", 16, 0.),
+                        ("Voice", 72, 0.24),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (name, level, peak))| Row {
+                        name: name.into(),
+                        key: name.into(),
+                        id: i.to_string(),
+                        level,
+                        peak,
+                        active: peak > 0.,
+                        ..Default::default()
+                    })
+                    .collect(),
+                    error: String::new(),
+                };
+                let logo = crate::logo::rasterize(256);
+                if ctx.cumulative_frame_nr() == 3 {
+                    let _ = image::save_buffer(
+                        "target/logo.png",
+                        &logo,
+                        256,
+                        256,
+                        image::ColorType::Rgba8,
+                    );
+                }
+            }
             let frame = ctx.cumulative_frame_nr();
             if frame == 14 {
                 let state = self.state.clone();
@@ -966,52 +1020,62 @@ impl eframe::App for App {
     }
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         if ui.visuals().dark_mode != self.settings.dark {
-            ui.ctx().set_visuals(if self.settings.dark {
-                egui::Visuals::dark()
+            ui.ctx().set_theme(if self.settings.dark {
+                egui::Theme::Dark
             } else {
-                egui::Visuals::light()
-            })
-        }
-        let bg = if self.settings.dark {
-            Color32::from_rgb(25, 28, 37)
-        } else {
-            Color32::WHITE
-        };
-        egui::Frame::new().fill(bg).inner_margin(16).show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            ui.spacing_mut().item_spacing = Vec2::new(6., 6.);
-            ui.spacing_mut().button_padding = Vec2::new(7., 4.);
-            let dark = ui.visuals().dark_mode;
-            ui.visuals_mut().selection.bg_fill = if dark {
-                BLUE
-            } else {
-                Color32::from_rgb(212, 222, 255)
-            };
-            ui.visuals_mut().widgets.active.bg_fill = BLUE;
-            ui.visuals_mut().weak_text_color = Some(if dark {
-                Color32::LIGHT_GRAY
-            } else {
-                Color32::from_rgb(82, 96, 121)
+                egui::Theme::Light
             });
-            if !dark {
-                ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_rgb(232, 236, 245);
-                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::from_rgb(232, 236, 245);
-            }
-
-            self.header(ui);
-            if self.page == 0 {
-                self.mixer(ui)
-            } else {
-                egui::ScrollArea::vertical()
-                    .id_salt(self.page)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| match self.page {
-                        1 => self.devices(ui),
-                        2 => self.eq(ui),
-                        _ => self.options(ui),
-                    });
-            }
-        });
+        }
+        let t = theme::t(ui);
+        ui.painter().rect_filled(ui.max_rect(), 0., t.bg);
+        egui::Frame::new()
+            .fill(t.bg)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                let mut bar = ui.max_rect();
+                bar.set_top(bar.bottom() - 22.);
+                ui.painter().rect_filled(bar, 0., t.panel);
+                ui.painter().hline(bar.x_range(), bar.top(), (1., t.line));
+                ui.painter().text(
+                    bar.left_center() + egui::vec2(6., 0.),
+                    egui::Align2::LEFT_CENTER,
+                    format!(
+                        "Выходы: {}    /    Сессии: {}",
+                        self.snap.devices.len(),
+                        self.snap.rows.len()
+                    ),
+                    egui::FontId::proportional(11.5),
+                    t.weak,
+                );
+                ui.painter().text(
+                    bar.right_center() - egui::vec2(6., 0.),
+                    egui::Align2::RIGHT_CENTER,
+                    if self.settings.instrument {
+                        "Instrument"
+                    } else {
+                        "Graphite"
+                    },
+                    egui::FontId::monospace(11.5),
+                    t.weak,
+                );
+                ui.set_max_height(ui.available_height() - 27.);
+                ui.spacing_mut().item_spacing = Vec2::new(5., 4.);
+                ui.spacing_mut().button_padding = Vec2::new(7., 3.);
+                self.header(ui);
+                if self.page == 0 {
+                    self.mixer(ui)
+                } else {
+                    egui::ScrollArea::vertical()
+                        .id_salt(self.page)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| match self.page {
+                            1 => self.devices(ui),
+                            2 => self.eq(ui),
+                            _ => self.options(ui),
+                        });
+                }
+            });
     }
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.save();

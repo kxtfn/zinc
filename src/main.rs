@@ -2,6 +2,8 @@
 mod audio;
 mod cli;
 mod eq;
+mod logo;
+mod theme;
 mod tray;
 mod ui;
 use eframe::egui;
@@ -31,6 +33,7 @@ struct Settings {
     auto_eq: bool,
     swap: bool,
     dark: bool,
+    instrument: bool,
     step: u8,
     favorites: Vec<String>,
     pinned: Vec<String>,
@@ -151,7 +154,9 @@ fn main() {
         return;
     }
     unsafe {
-        if let Ok(h) = FindWindowW(w!("ZincTrayWindowV2"), PCWSTR::null()) {
+        if std::env::var_os("ZINC_UI_TEST").is_none()
+            && let Ok(h) = FindWindowW(w!("ZincTrayWindowV2"), PCWSTR::null())
+        {
             let _ = PostMessageW(Some(h), WM_APP + 2, WPARAM(0), LPARAM(0));
             return;
         }
@@ -165,7 +170,7 @@ fn main() {
         },
         viewport: egui::ViewportBuilder::default()
             .with_title("Zinc")
-            .with_inner_size([478., 642.])
+            .with_inner_size([488., 698.])
             .with_min_inner_size([404., 420.])
             .with_icon(tray::icon()),
         ..Default::default()

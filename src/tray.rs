@@ -11,21 +11,7 @@ static ICON: OnceLock<isize> = OnceLock::new();
 static OSD: OnceLock<isize> = OnceLock::new();
 const CALLBACK: u32 = WM_APP + 1;
 pub fn icon() -> egui::IconData {
-    let mut rgba = vec![];
-    for y in 0i32..32 {
-        for x in 0i32..32 {
-            let bar = [(6, 5), (12, 10), (18, 7), (24, 12)]
-                .iter()
-                .any(|&(a, b)| (x - a).abs() <= 1 && (y - 16).abs() < b);
-            rgba.extend(if bar {
-                [255, 255, 255, 255]
-            } else if (x - 16).abs().max(10).pow(2) + (y - 16).abs().max(10).pow(2) > 390 {
-                [0, 0, 0, 0]
-            } else {
-                [63, 82, 218, 255]
-            });
-        }
-    }
+    let rgba = crate::logo::rasterize(32);
     egui::IconData {
         rgba,
         width: 32,
