@@ -1,5 +1,14 @@
 name: Windows
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the Cargo version as a GitHub release
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -27,3 +36,41 @@ jobs:
           name: Zinc-Windows-x64
           path: dist/*
           if-no-files-found: error
+
+  release:
+    needs: check
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && github.event.head_commit.message == 'Release Zinc 0.3.1'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency: zinc-publish
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: Zinc-Windows-x64
+          path: dist
+      - name: Verify and publish Windows packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          (cd dist && sha256sum --check SHA256SUMS.txt)
+          setup="dist/Zinc-Setup-$version-x64.exe"
+          zip="dist/Zinc-$version-x64.zip"
+          test -s "$setup" && unzip -tq "$zip"
+          awk -v version="$version" '/^## / { if (show) exit; show=($2==version); next } show' CHANGELOG.md > notes.md
+          grep -q '^-' notes.md
+          cat >> notes.md <<'END'
+          ### Windows x64
+          - **Setup** installs Zinc for your Windows account. Exit Zinc from the tray before upgrading.
+          - **Portable** includes Zinc.exe, Zinc.portable and the Russian guide. Extract all files together.
+          - **SHA256SUMS.txt** contains the checksums of both unsigned packages.
+
+          [Руководство на русском](https://github.com/kxtfn/zinc/blob/main/docs/guide.ru.md) · [Radon](https://github.com/kxtfn/radon) · [Iridium](https://github.com/kxtfn/iridium)
+          END
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Zinc $version" --notes-file notes.md --latest "$setup" "$zip" dist/SHA256SUMS.txt
+          gh release view "v$version" --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,files:[.assets[].name]}'
+          gh release view "v$version" --json assets --jq '.assets | length' | grep -qx 3
