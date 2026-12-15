@@ -1,0 +1,1028 @@
+use super::*;
+use audio::{Row, Snapshot};
+use egui::{Button, Color32, RichText, Slider, Ui, Vec2};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::time::{Duration, Instant};
+const BLUE: Color32 = Color32::from_rgb(62, 82, 218);
+fn tag(ui: &mut Ui, t: &str) {
+    ui.label(
+        RichText::new(t)
+            .size(12.)
+            .color(if ui.visuals().dark_mode {
+                Color32::LIGHT_BLUE
+            } else {
+                BLUE
+            })
+            .strong(),
+    );
+}
+fn flip(v: &mut Vec<String>, k: String) {
+    if v.contains(&k) {
+        v.retain(|i| i != &k)
+    } else {
+        v.push(k)
+    }
+}
+fn panel(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(if ui.visuals().dark_mode {
+            Color32::from_rgb(40, 44, 55)
+        } else {
+            Color32::from_rgb(242, 245, 251)
+        })
+        .corner_radius(12)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            f(ui);
+        });
+}
+fn short_name(name: &str) -> String {
+    let part = name
+        .split_once(" (")
+        .map(|(_, s)| s.trim_end_matches(')'))
+        .unwrap_or(name);
+    let part = part
+        .split_once("- ")
+        .filter(|(p, _)| p.parse::<u32>().is_ok())
+        .map_or(part, |(_, n)| n);
+    part.replace("Realtek(R) Audio", "Realtek")
+        .replace("Wireless Gaming Headset", "")
+        .replace("Virtual Audio Cable", "Virtual Cable")
+        .trim()
+        .to_owned()
+}
+fn tab(ui: &mut Ui, sel: bool, text: &str, w: f32) -> bool {
+    let t = RichText::new(text).size(14.);
+    let b = if sel {
+        Button::new(t.color(Color32::WHITE)).fill(BLUE)
+    } else {
+        Button::new(t)
+    };
+    ui.add_sized([w, 33.], b.corner_radius(8).truncate())
+        .on_hover_text(text)
+        .clicked()
+}
+pub struct App {
+    state: State,
+    page: usize,
+    settings: Settings,
+    snap: Snapshot,
+    dirty: Option<Instant>,
+    status: String,
+    until: Instant,
+    exit: bool,
+    filter: usize,
+    open: Vec<String>,
+    drag: Option<(String, Vec<Row>)>,
+    clip: eq::Clip,
+    player: eq::Player,
+    scene_name: String,
+    scene: Option<Scene>,
+    undo: Option<(Instant, Scene)>,
+    audio: Option<std::thread::JoinHandle<()>>,
+    pin: bool,
+}
+impl App {
+    pub fn new(cc: &eframe::CreationContext) -> Self {
+        let mut fonts = egui::FontDefinitions::default();
+        if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/segoeui.ttf") {
+            fonts
+                .font_data
+                .insert("segoe".into(), Arc::new(egui::FontData::from_owned(bytes)));
+            fonts
+                .families
+                .get_mut(&egui::FontFamily::Proportional)
+                .unwrap()
+                .insert(0, "segoe".into());
+            if let Ok(bytes) = std::fs::read("C:/Windows/Fonts/seguisym.ttf") {
+                fonts.font_data.insert(
+                    "symbols".into(),
+                    Arc::new(egui::FontData::from_owned(bytes)),
+                );
+                fonts
+                    .families
+                    .get_mut(&egui::FontFamily::Proportional)
+                    .unwrap()
+                    .push("symbols".into());
+            }
+            cc.egui_ctx.set_fonts(fonts)
+        }
+        let settings = Settings::load();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state = Arc::new(Mutex::new(Shared {
+            settings: settings.clone(),
+            last: settings.last.clone(),
+            ctx: cc.egui_ctx.clone(),
+            snap: Default::default(),
+            tx,
+            visible: true,
+            hwnd: 0,
+            tray: 0,
+            has_icon: false,
+            hotkeys: String::new(),
+            events: vec![],
+            pending: None,
+        }));
+        let a = state.clone();
+        let audio = Some(std::thread::spawn(move || audio::worker(a, rx)));
+        let t = state.clone();
+        std::thread::spawn(move || tray::run(t));
+        Self {
+            state,
+            page: 0,
+            settings,
+            snap: Default::default(),
+            dirty: None,
+            status: String::new(),
+            until: Instant::now(),
+            exit: false,
+            filter: 0,
+            open: vec![],
+            drag: None,
+            clip: eq::Clip::demo(),
+            player: Default::default(),
+            scene_name: String::new(),
+            scene: None,
+            undo: None,
+            audio,
+            pin: false,
+        }
+    }
+    fn note(&mut self, s: impl Into<String>) {
+        self.status = s.into();
+        self.until = Instant::now() + Duration::from_secs(5)
+    }
+    fn changed(&mut self) {
+        self.dirty = Some(Instant::now());
+        self.state.lock().unwrap().settings = self.settings.clone()
+    }
+    fn save(&mut self) {
+        self.settings.last = self.state.lock().unwrap().last.clone();
+        if self.settings.save().is_err() {
+            self.note("Не удалось сохранить настройки")
+        }
+        self.dirty = None
+    }
+    fn write(&self, v: Writes) {
+        self.state
+            .lock()
+            .unwrap()
+            .send(Command::Write(self.snap.output.clone(), v))
+    }
+    fn switch(&mut self, id: String, input: bool) {
+        self.state.lock().unwrap().switch(id, input);
+        self.note("Переключение…")
+    }
+    fn header(&mut self, ui: &mut Ui) {
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(32.), egui::Sense::hover());
+            ui.painter().rect_filled(r, 9., BLUE);
+            for (i, h) in [5., 10., 7., 12.].iter().enumerate() {
+                let x = r.left() + 7. + 6. * i as f32;
+                ui.painter()
+                    .vline(x, r.center().y - h..=r.center().y + h, (3., Color32::WHITE));
+            }
+            ui.label(RichText::new("Zinc").size(23.).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let icon = self.state.lock().unwrap().has_icon;
+                if ui
+                    .button(if icon {
+                        "В трей"
+                    } else {
+                        "Свернуть"
+                    })
+                    .clicked()
+                {
+                    if self.state.lock().unwrap().has_icon {
+                        tray::show(&self.state, false)
+                    } else {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+                    }
+                }
+                if ui.selectable_label(self.pin, "Поверх").clicked() {
+                    self.pin = !self.pin;
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.pin {
+                            egui::WindowLevel::AlwaysOnTop
+                        } else {
+                            egui::WindowLevel::Normal
+                        }))
+                }
+            });
+        });
+        ui.add_space(5.);
+        let w = (ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.;
+        ui.horizontal(|ui| {
+            for (i, n) in ["Микшер", "Выходы", "Эквалайзер", "Настройки"]
+                .iter()
+                .enumerate()
+            {
+                if tab(ui, self.page == i, n, w) {
+                    self.page = i
+                }
+            }
+        });
+        if !self.snap.error.is_empty() {
+            ui.colored_label(Color32::from_rgb(216, 116, 42), &self.snap.error);
+        }
+        if self.until > Instant::now() {
+            ui.label(RichText::new(&self.status).strong());
+        }
+        ui.add_space(4.);
+    }
+    fn level(&mut self, ui: &mut Ui, key: &str, name: &str, rows: &[Row], group: bool) {
+        if rows.is_empty() {
+            return;
+        }
+        let mut value = rows.iter().map(|r| r.level).max().unwrap_or(0);
+        let mute = rows.iter().all(|r| r.mute);
+        let mixed = !mute && rows.iter().any(|r| r.mute);
+        let peak = rows.iter().map(|r| r.peak).fold(0., f32::max);
+        ui.push_id(key, |ui| {
+            ui.horizontal(|ui| {
+                if group
+                    && rows.len() > 1
+                    && ui
+                        .small_button(if self.open.contains(&key.to_string()) {
+                            "−"
+                        } else {
+                            "+"
+                        })
+                        .clicked()
+                {
+                    flip(&mut self.open, key.into())
+                }
+                let title = if rows.len() > 1 {
+                    format!("{name}  ·  {}", rows.len())
+                } else {
+                    name.to_string()
+                };
+                let width = (ui.available_width() - if group { 94. } else { 53. }).max(70.);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(width, 22.),
+                    egui::Layout::left_to_right(egui::Align::Center),
+                    |ui| {
+                        ui.set_min_width(width);
+                        if group {
+                            let (r, _) =
+                                ui.allocate_exact_size(Vec2::splat(22.), egui::Sense::hover());
+                            let shade = [
+                                BLUE,
+                                Color32::from_rgb(28, 139, 112),
+                                Color32::from_rgb(134, 81, 192),
+                                Color32::from_rgb(17, 119, 178),
+                            ][name.len() % 4];
+                            ui.painter().rect_filled(r, 6., shade);
+                            ui.painter().text(
+                                r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                name.chars()
+                                    .next()
+                                    .unwrap_or('?')
+                                    .to_uppercase()
+                                    .to_string(),
+                                egui::FontId::proportional(14.),
+                                Color32::WHITE,
+                            );
+                        }
+                        ui.add(
+                            egui::Label::new(RichText::new(title).size(15.).strong()).truncate(),
+                        )
+                        .on_hover_text(name);
+                    },
+                );
+                if group {
+                    ui.menu_button("•••", |ui| {
+                        if ui
+                            .button(if self.settings.pinned.contains(&key.to_string()) {
+                                "Открепить"
+                            } else {
+                                "Закрепить"
+                            })
+                            .clicked()
+                        {
+                            flip(&mut self.settings.pinned, key.into());
+                            self.changed();
+                            ui.close()
+                        }
+                        if ui
+                            .button(if self.filter == 2 {
+                                "Вернуть в список"
+                            } else {
+                                "Скрыть"
+                            })
+                            .clicked()
+                        {
+                            flip(&mut self.settings.hidden, key.into());
+                            self.changed();
+                            ui.close()
+                        }
+                        if rows.len() > 1 && ui.button("Выровнять уровни").clicked()
+                        {
+                            self.write(
+                                rows.iter()
+                                    .map(|r| (r.id.clone(), Some(value), None))
+                                    .collect(),
+                            );
+                            ui.close()
+                        }
+                    });
+                }
+                ui.monospace(format!("{value:>3}%"));
+            });
+            ui.horizontal(|ui| {
+                ui.spacing_mut().slider_width = (ui.available_width() - 82.).max(60.);
+                let resp = ui.add(
+                    Slider::new(&mut value, 0..=100)
+                        .show_value(false)
+                        .trailing_fill(true)
+                        .text(""),
+                );
+                let wheel = if resp.hovered() {
+                    ui.input_mut(|i| {
+                        let delta = i
+                            .raw
+                            .events
+                            .iter()
+                            .filter_map(|e| match e {
+                                egui::Event::MouseWheel { delta, .. } => Some(delta.y),
+                                _ => None,
+                            })
+                            .sum::<f32>();
+                        i.smooth_scroll_delta.y = 0.;
+                        delta
+                    })
+                } else {
+                    0.
+                };
+                if wheel != 0. {
+                    let step = if ui.input(|i| i.modifiers.shift) {
+                        1
+                    } else {
+                        self.settings.step
+                    };
+                    value =
+                        (value as i32 + step as i32 * wheel.signum() as i32).clamp(0, 100) as u8;
+                }
+                if resp.drag_started() {
+                    self.drag = Some((key.into(), rows.to_vec()))
+                }
+                if resp.changed() || wheel != 0. {
+                    let orig = self
+                        .drag
+                        .as_ref()
+                        .filter(|(k, _)| k == key)
+                        .map(|(_, r)| r.as_slice())
+                        .unwrap_or(rows);
+                    let targets =
+                        zinc::scale(&orig.iter().map(|r| r.level).collect::<Vec<_>>(), value);
+                    self.write(
+                        orig.iter()
+                            .zip(targets)
+                            .map(|(r, t)| (r.id.clone(), Some(t), None))
+                            .collect(),
+                    );
+                }
+                if resp.drag_stopped() {
+                    self.drag = None
+                }
+                let track = resp.rect;
+                let x = track.left() + peak.sqrt().clamp(0., 1.) * track.width();
+                if !mute && peak > 0.0001 {
+                    ui.painter().hline(
+                        track.left()..=x,
+                        track.bottom(),
+                        (2., Color32::from_rgb(25, 182, 132)),
+                    );
+                }
+                if ui
+                    .add_sized(
+                        [72., 26.],
+                        Button::new(if mute {
+                            "Включить"
+                        } else if mixed {
+                            "Частично"
+                        } else {
+                            "Заглушить"
+                        })
+                        .selected(mute),
+                    )
+                    .clicked()
+                {
+                    self.write(
+                        rows.iter()
+                            .map(|r| (r.id.clone(), None, Some(!mute)))
+                            .collect(),
+                    )
+                }
+            });
+        });
+    }
+    fn mixer(&mut self, ui: &mut Ui) {
+        let snap = self.snap.clone();
+        panel(ui, |ui| {
+            ui.horizontal(|ui| {
+                tag(ui, "ВЫХОД");
+                if ui.small_button("⇄  Предыдущий").clicked() {
+                    self.state.lock().unwrap().toggle()
+                }
+                if snap.devices.len() > 3 && ui.small_button("Все").clicked() {
+                    self.page = 1
+                }
+            });
+            let mut dev = snap.devices.clone();
+            dev.sort_by_key(|d| (!self.settings.favorites.contains(&d.id), d.name.clone()));
+            if dev
+                .iter()
+                .position(|d| d.id == snap.output)
+                .is_some_and(|i| i >= 3)
+            {
+                let i = dev.iter().position(|d| d.id == snap.output).unwrap();
+                dev.swap(2, i)
+            }
+            let n = dev.len().clamp(1, 3);
+            let w =
+                (ui.available_width() - (n - 1) as f32 * ui.spacing().item_spacing.x) / n as f32;
+            ui.horizontal(|ui| {
+                for d in dev.iter().take(3) {
+                    let short = short_name(&d.name);
+                    let b = Button::new(RichText::new(short).size(14.).color(
+                        if d.id == snap.output {
+                            Color32::WHITE
+                        } else {
+                            ui.visuals().text_color()
+                        },
+                    ))
+                    .fill(if d.id == snap.output {
+                        BLUE
+                    } else {
+                        ui.visuals().widgets.inactive.bg_fill
+                    })
+                    .corner_radius(8)
+                    .truncate();
+                    if ui.add_sized([w, 35.], b).on_hover_text(&d.name).clicked() {
+                        self.switch(d.id.clone(), false)
+                    }
+                }
+            });
+            if let Some(row) = &snap.master {
+                self.level(ui, "master", &row.name, std::slice::from_ref(row), false)
+            }
+        });
+        ui.add_space(6.);
+        ui.horizontal(|ui| {
+            tag(ui, "ПРИЛОЖЕНИЯ");
+            for (i, t) in ["Все", "Активны", "Скрытые"].iter().enumerate() {
+                ui.selectable_value(&mut self.filter, i, *t);
+            }
+        });
+        let mut groups: BTreeMap<String, Vec<Row>> = BTreeMap::new();
+        for r in snap.rows {
+            groups.entry(r.key.clone()).or_default().push(r);
+        }
+        let mut groups = groups
+            .into_iter()
+            .filter(|(k, rs)| {
+                self.settings.hidden.contains(k) == (self.filter == 2)
+                    && (self.filter != 1 || rs.iter().any(|r| r.active))
+            })
+            .collect::<Vec<_>>();
+        groups.sort_by_key(|(k, r)| (!self.settings.pinned.contains(k), r[0].name.to_lowercase()));
+        egui::ScrollArea::vertical()
+            .id_salt("sessions")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                if groups.is_empty() {
+                    ui.label("Нет подходящих сессий на этом выходе");
+                }
+                for (k, rows) in groups {
+                    ui.separator();
+                    let label = if k == rows[0].id {
+                        format!("{}  ·  PID {}", rows[0].name, rows[0].pid)
+                    } else {
+                        rows[0].name.clone()
+                    };
+                    self.level(ui, &k, &label, &rows, true);
+                    if rows.len() > 1 && self.open.contains(&k) {
+                        ui.indent(&k, |ui| {
+                            for (i, r) in rows.iter().enumerate() {
+                                self.level(
+                                    ui,
+                                    &r.id,
+                                    &format!("Сессия {}   ·   PID {}", i + 1, r.pid),
+                                    std::slice::from_ref(r),
+                                    false,
+                                )
+                            }
+                        });
+                    }
+                }
+            });
+    }
+    fn devices(&mut self, ui: &mut Ui) {
+        tag(ui, "ВОСПРОИЗВЕДЕНИЕ");
+        for d in self.snap.devices.clone() {
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(self.settings.favorites.contains(&d.id), "★")
+                    .on_hover_text("Избранное")
+                    .clicked()
+                {
+                    flip(&mut self.settings.favorites, d.id.clone());
+                    self.changed()
+                }
+                if tab(
+                    ui,
+                    d.id == self.snap.output,
+                    &d.name,
+                    ui.available_width() - 1.,
+                ) {
+                    self.switch(d.id, false)
+                }
+            });
+        }
+        if let Some(comm) = self.snap.devices.iter().find(|d| d.id == self.snap.comm) {
+            ui.weak(format!("Связь  ·  {}", comm.name));
+        }
+        if ui
+            .checkbox(&mut self.settings.comm, "Менять также устройство связи")
+            .changed()
+        {
+            self.changed()
+        }
+        ui.separator();
+        tag(ui, "МИКРОФОН");
+        for d in self.snap.inputs.clone() {
+            if tab(ui, d.id == self.snap.input, &d.name, ui.available_width()) {
+                self.switch(d.id, true)
+            }
+        }
+        ui.separator();
+        ui.label("Нажатие сразу меняет устройство Windows. Приложения с закреплённым выходом могут продолжить играть на нём.");
+        if ui.button("Звук Windows").clicked() {
+            unsafe {
+                windows::Win32::UI::Shell::ShellExecuteW(
+                    None,
+                    w!("open"),
+                    w!("ms-settings:sound"),
+                    PCWSTR::null(),
+                    PCWSTR::null(),
+                    SW_SHOW,
+                );
+            }
+        }
+    }
+    fn eq(&mut self, ui: &mut Ui) {
+        let id = self.snap.output.clone();
+        let mut p = self.settings.profiles.get(&id).cloned().unwrap_or_default();
+        let old = p.clone();
+        tag(ui, self.snap.name());
+        ui.horizontal_wrapped(|ui| {
+            for (i, (n, _)) in eq::BANK.iter().enumerate() {
+                if ui.selectable_label(p.name() == *n, *n).clicked() {
+                    p = eq::Profile::named(i)
+                }
+            }
+        });
+        panel(ui, |ui| {
+            let w = ui.available_width() / 10.;
+            ui.spacing_mut().item_spacing.x = 0.;
+            ui.horizontal_top(|ui| {
+                for (i, f) in eq::FREQ.iter().enumerate() {
+                    ui.allocate_ui_with_layout(
+                        Vec2::new(w, 180.),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_width(w);
+                            ui.spacing_mut().slider_width = 138.;
+                            ui.spacing_mut().interact_size.y = w;
+                            ui.small(format!("{:+}", p.bands[i]));
+                            let r = ui.add(
+                                Slider::new(&mut p.bands[i], -12.0..=12.0)
+                                    .vertical()
+                                    .step_by(0.5)
+                                    .show_value(false),
+                            );
+                            if r.double_clicked() {
+                                p.bands[i] = 0.
+                            }
+                            ui.small(if *f >= 1000 {
+                                format!("{}k", f / 1000)
+                            } else {
+                                f.to_string()
+                            });
+                        },
+                    );
+                }
+            });
+        });
+        ui.horizontal(|ui| {
+            ui.checkbox(&mut p.bypass, "Без EQ");
+            ui.label(format!("{}   ·   предусиление {:.1} дБ", p.name(), p.pre()));
+        });
+        if old != p {
+            self.settings.profiles.insert(id, p.clone());
+            self.changed()
+        }
+        ui.separator();
+        tag(ui, "ПРЕДПРОСЛУШИВАНИЕ");
+        ui.label(&self.clip.name);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Слушать").clicked() && !self.player.play(&self.clip, &p) {
+                self.note("Ошибка воспроизведения")
+            }
+            if ui.button("Стоп").clicked() {
+                self.player.stop()
+            }
+            if ui.button("Открыть WAV").clicked() {
+                let h = self.state.lock().unwrap().hwnd;
+                if let Some(path) = eq::pick(h) {
+                    match eq::Clip::load(path) {
+                        Ok(c) => {
+                            self.player.stop();
+                            self.clip = c
+                        }
+                        Err(m) => self.note(m),
+                    }
+                }
+            }
+            if ui.button("Демо").clicked() {
+                self.player.stop();
+                self.clip = eq::Clip::demo()
+            }
+        });
+        ui.weak("Первые 15 секунд WAV PCM 16 бит. Нажмите «Слушать» после изменения полос. Профиль запоминается для каждого выхода.");
+        ui.separator();
+        if ui
+            .checkbox(
+                &mut self.settings.auto_eq,
+                "Обновлять Zinc-EQ.txt при смене выхода и настроек",
+            )
+            .changed()
+        {
+            self.changed();
+            self.state.lock().unwrap().send(Command::Refresh)
+        }
+        if ui.button("Экспорт для Equalizer APO").clicked() {
+            match p.export() {
+                Ok(path) => {
+                    ui.ctx().copy_text(path.display().to_string());
+                    self.note("Путь к Zinc-EQ.txt скопирован")
+                }
+                Err(_) => self.note("Не удалось записать файл EQ"),
+            }
+        }
+        ui.weak("Встроенный EQ действует на предпрослушивание. Для всего звука нужен Equalizer APO с подключённым файлом Zinc-EQ.txt. Экспорт обновляет один общий файл.");
+    }
+    fn capture(&self, name: String) -> Scene {
+        let mut levels = BTreeMap::new();
+        for r in &self.snap.rows {
+            let v = levels.entry(r.key.clone()).or_insert((0, true));
+            v.0 = v.0.max(r.level);
+            v.1 &= r.mute;
+        }
+        Scene {
+            name,
+            levels,
+            output: self.snap.output.clone(),
+            input: if self.settings.include_input {
+                self.snap.input.clone()
+            } else {
+                String::new()
+            },
+            eq: self
+                .settings
+                .profiles
+                .get(&self.snap.output)
+                .cloned()
+                .unwrap_or_default(),
+        }
+    }
+    fn apply(&mut self, scene: Scene) {
+        if !self.snap.devices.iter().any(|d| d.id == scene.output) {
+            self.note("Выход сцены отключён");
+            return;
+        }
+        if self.snap.output != scene.output {
+            self.switch(scene.output.clone(), false);
+            self.scene = Some(scene);
+            return;
+        }
+        let mut items = vec![];
+        let mut skipped = 0;
+        for (k, (v, mute)) in &scene.levels {
+            let rows = self
+                .snap
+                .rows
+                .iter()
+                .filter(|r| &r.key == k)
+                .collect::<Vec<_>>();
+            if rows.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            let values = zinc::scale(&rows.iter().map(|r| r.level).collect::<Vec<_>>(), *v);
+            for (r, t) in rows.iter().zip(values) {
+                items.push((r.id.clone(), Some(t), Some(*mute)))
+            }
+        }
+        self.write(items);
+        self.settings.profiles.insert(scene.output, scene.eq);
+        self.changed();
+        if !scene.input.is_empty() && self.snap.input != scene.input {
+            self.switch(scene.input, true)
+        }
+        self.note(format!(
+            "Сцена «{}»   ·   пропущено приложений: {skipped}",
+            scene.name
+        ))
+    }
+    fn options(&mut self, ui: &mut Ui) {
+        tag(ui, "СЦЕНЫ");
+        ui.weak("Сохраняются текущий выход, уровни приложений, групповой mute и профиль EQ. Общая громкость не меняется.");
+        if ui
+            .checkbox(
+                &mut self.settings.include_input,
+                "Включать микрофон в новые сцены",
+            )
+            .changed()
+        {
+            self.changed()
+        }
+        ui.horizontal(|ui| {
+            ui.add(
+                egui::TextEdit::singleline(&mut self.scene_name)
+                    .hint_text("Название сцены")
+                    .desired_width(ui.available_width() - 113.)
+                    .char_limit(32),
+            );
+            if ui
+                .add_enabled(
+                    !self.scene_name.trim().is_empty() && !self.snap.output.is_empty(),
+                    Button::new("Сохранить"),
+                )
+                .clicked()
+            {
+                let s = self.capture(self.scene_name.trim().into());
+                if self.settings.scenes.iter().any(|x| x.name == s.name) {
+                    self.note("Такое имя уже есть")
+                } else {
+                    self.settings.scenes.push(s);
+                    self.scene_name.clear();
+                    self.changed()
+                }
+            }
+        });
+        for (i, s) in self.settings.scenes.clone().into_iter().enumerate() {
+            let mut remove = false;
+            ui.horizontal(|ui| {
+                if ui
+                    .button(&s.name)
+                    .on_hover_text("Применить сцену")
+                    .clicked()
+                {
+                    self.undo = Some((Instant::now(), self.capture("Отмена".into())));
+                    self.apply(s)
+                }
+                if ui.small_button("Удалить").clicked() {
+                    remove = true
+                }
+            });
+            if remove {
+                self.settings.scenes.remove(i);
+                self.changed();
+                break;
+            }
+        }
+        if let Some((t, s)) = self.undo.clone()
+            && t.elapsed().as_secs() < 10
+            && ui.button("Отменить сцену").clicked()
+        {
+            self.undo = None;
+            self.apply(s)
+        }
+        ui.separator();
+        tag(ui, "ТРЕЙ И КЛАВИШИ");
+        if ui
+            .checkbox(
+                &mut self.settings.swap,
+                "ЛКМ меняет выход, средняя открывает панель",
+            )
+            .changed()
+        {
+            self.changed()
+        }
+        if ui
+            .checkbox(&mut self.settings.hotkeys, "Глобальные сочетания")
+            .changed()
+        {
+            self.changed();
+            let h = self.state.lock().unwrap().tray;
+            tray::post(h, WM_APP + 3)
+        }
+        if !self.state.lock().unwrap().has_icon {
+            ui.weak("Трей недоступен. Используйте сочетания клавиш. Zinc повторит подключение.");
+        }
+        ui.weak("Ctrl + Alt + ← / →    Громкость активного приложения");
+        ui.label("Ctrl + Alt + Z    Панель     ·     X    Смена выхода\nCtrl + Alt + M    Звук        ·     ↑ / ↓    Громкость");
+        let hot = self.state.lock().unwrap().hotkeys.clone();
+        if !hot.is_empty() {
+            ui.label(format!("Не зарегистрированы: {hot}"));
+        }
+        if ui
+            .add(Slider::new(&mut self.settings.step, 1..=10).text("Шаг, %"))
+            .changed()
+        {
+            self.changed()
+        }
+        if ui
+            .checkbox(&mut self.settings.dark, "Тёмная тема")
+            .changed()
+        {
+            self.changed()
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.weak("Zinc  0.2.0");
+            if ui.button("Выйти из Zinc").clicked() {
+                self.exit = true
+            }
+        });
+    }
+    fn events(&mut self, ctx: &egui::Context) {
+        let (ev, visible, tray) = {
+            let mut s = self.state.lock().unwrap();
+            self.snap = s.snap.clone();
+            (
+                std::mem::take(&mut s.events),
+                s.visible,
+                if s.has_icon { s.tray } else { 0 },
+            )
+        };
+        for e in ev {
+            match e {
+                Event::Quit => self.exit = true,
+                Event::Message(m) => {
+                    self.scene = None;
+                    self.note(m)
+                }
+                Event::Switched(id, input) => {
+                    if !input
+                        && let Some(s) = self.scene.take()
+                        && s.output == id
+                    {
+                        self.apply(s)
+                    } else {
+                        self.note(if input {
+                            "Микрофон переключён".to_string()
+                        } else {
+                            format!("Выход  ·  {}", self.snap.name())
+                        })
+                    }
+                }
+            }
+        }
+        if self
+            .dirty
+            .is_some_and(|t| t.elapsed() > Duration::from_millis(450))
+        {
+            self.save()
+        }
+        if self.exit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close)
+        } else if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape))
+            && tray != 0
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.save();
+            tray::show(&self.state, false);
+        }
+        if visible {
+            ctx.request_repaint_after(Duration::from_millis(50))
+        }
+    }
+}
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if let Ok(h) = frame.window_handle()
+            && let RawWindowHandle::Win32(w) = h.as_raw()
+        {
+            self.state.lock().unwrap().hwnd = w.hwnd.get()
+        }
+        self.events(ctx);
+        if std::env::var_os("ZINC_UI_TEST").is_some() {
+            let frame = ctx.cumulative_frame_nr();
+            if frame == 14 {
+                let state = self.state.clone();
+                std::thread::spawn(move || {
+                    let (t, h) = {
+                        let s = state.lock().unwrap();
+                        (s.tray, s.hwnd)
+                    };
+                    let _ = std::fs::write(
+                        "target/tray-check.txt",
+                        format!("t={t} h={h} icon={}", state.lock().unwrap().has_icon),
+                    );
+                    if t == 0 || h == 0 {
+                        return;
+                    }
+                    unsafe {
+                        let _ = PostMessageW(Some(HWND(t as _)), WM_HOTKEY, WPARAM(1), LPARAM(0));
+                        std::thread::sleep(Duration::from_millis(220));
+                        let hidden = !IsWindowVisible(HWND(h as _)).as_bool();
+                        tray::post(t, WM_APP + 2);
+                        std::thread::sleep(Duration::from_millis(220));
+                        let shown = IsWindowVisible(HWND(h as _)).as_bool();
+                        let _ = std::fs::write(
+                            "target/tray-check.txt",
+                            format!(
+                                "tray={t} hidden={hidden} restored={shown} icon={}",
+                                state.lock().unwrap().has_icon
+                            ),
+                        );
+                    }
+                });
+            }
+            if frame >= 65 {
+                self.exit = true;
+            } else if frame % 15 == 10 {
+                let page = self.page;
+                ctx.request_screenshot(move |img| {
+                    let rgba: Vec<u8> = img.pixels().iter().flat_map(|p| p.to_array()).collect();
+                    let _ = image::save_buffer(
+                        format!("target/page{page}.png"),
+                        &rgba,
+                        img.width() as u32,
+                        img.height() as u32,
+                        image::ColorType::Rgba8,
+                    );
+                });
+            } else if frame.is_multiple_of(15) {
+                self.page = frame as usize / 15;
+            }
+        }
+    }
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        if ui.visuals().dark_mode != self.settings.dark {
+            ui.ctx().set_visuals(if self.settings.dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            })
+        }
+        let bg = if self.settings.dark {
+            Color32::from_rgb(25, 28, 37)
+        } else {
+            Color32::WHITE
+        };
+        egui::Frame::new().fill(bg).inner_margin(16).show(ui, |ui| {
+            ui.set_min_size(ui.available_size());
+            ui.spacing_mut().item_spacing = Vec2::new(6., 6.);
+            ui.spacing_mut().button_padding = Vec2::new(7., 4.);
+            let dark = ui.visuals().dark_mode;
+            ui.visuals_mut().selection.bg_fill = if dark {
+                BLUE
+            } else {
+                Color32::from_rgb(212, 222, 255)
+            };
+            ui.visuals_mut().widgets.active.bg_fill = BLUE;
+            ui.visuals_mut().weak_text_color = Some(if dark {
+                Color32::LIGHT_GRAY
+            } else {
+                Color32::from_rgb(82, 96, 121)
+            });
+            if !dark {
+                ui.visuals_mut().widgets.inactive.bg_fill = Color32::from_rgb(232, 236, 245);
+                ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::from_rgb(232, 236, 245);
+            }
+
+            self.header(ui);
+            if self.page == 0 {
+                self.mixer(ui)
+            } else {
+                egui::ScrollArea::vertical()
+                    .id_salt(self.page)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| match self.page {
+                        1 => self.devices(ui),
+                        2 => self.eq(ui),
+                        _ => self.options(ui),
+                    });
+            }
+        });
+    }
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.save();
+        let h = {
+            let s = self.state.lock().unwrap();
+            s.send(Command::Stop);
+            s.tray
+        };
+        tray::post(h, WM_CLOSE);
+        if let Some(t) = self.audio.take() {
+            let _ = t.join();
+        }
+    }
+}
