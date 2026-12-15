@@ -1,0 +1,9 @@
+/target/
+/dist/
+/ZincData/
+*.log
+*.exe
+*.zip
+*.portable
+/Zinc.html
+/Zinc-Spec.md
