@@ -8,7 +8,7 @@
 
 One click on an output. One middle-click in the tray to switch back.
 
-![Version](https://img.shields.io/badge/version-0.3.0-204EAD?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.3.1-204EAD?style=flat-square)
 ![Status](https://img.shields.io/badge/status-preview-D97706?style=flat-square)
 ![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011%20x64-0078D4?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-2024-B7410E?style=flat-square&logo=rust&logoColor=white)
@@ -38,14 +38,18 @@ Zinc is the audio companion to [Radon](https://github.com/kxtfn/radon) and [Irid
 | Equalizer | Ten bands, six presets, WAV preview and optional Equalizer APO configuration export. |
 | Appearance | Graphite or Instrument, light or dark, with an always-on-top option. |
 
+**Compact controls.** Each row includes the Windows app icon, level, meter and mute button. A small notification shows the selected output and volume without taking focus.
+
+<img src="docs/output.png" width="300" alt="Light output notification"> <img src="docs/output-dark.png" width="300" alt="Dark output notification">
+
 **Two streams, one slider.** Set an app with sessions at 80% and 20% to 60%. Zinc sets the sessions to 60% and 15%. Expand the app to change them independently or use the menu to level them.
 
 ## Install
 
 Open a successful [Windows workflow run](https://github.com/kxtfn/zinc/actions/workflows/windows.yml) and download the **Zinc-Windows-x64** artifact while it is available. Extract the artifact and choose one package.
 
-- **Installer** — run `Zinc-Setup-0.3.0-x64.exe`. The current-user installation includes a Start menu shortcut, an optional desktop shortcut and an uninstaller. Exit Zinc from its tray menu before upgrading.
-- **Portable** — extract `Zinc-0.3.0-x64.zip` and keep `Zinc.portable` beside `Zinc.exe`. Settings live in the adjacent `ZincData` folder. Installed builds use `%LOCALAPPDATA%\Zinc`.
+- **Installer** — run `Zinc-Setup-0.3.1-x64.exe`. The current-user installation includes a Start menu shortcut, an optional desktop shortcut and an uninstaller. Exit Zinc from its tray menu before upgrading.
+- **Portable** — extract `Zinc-0.3.1-x64.zip` and keep `Zinc.portable` beside `Zinc.exe`. Settings live in the adjacent `ZincData` folder. Installed builds use `%LOCALAPPDATA%\Zinc`.
 
 The preview is unsigned. Compare the package hash from `Get-FileHash` with `SHA256SUMS.txt`. There is no background service or driver bundled with Zinc.
 

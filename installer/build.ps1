@@ -21,6 +21,10 @@ try {
         $test = Join-Path $target 'setup-test'
         $defs += @('/DSmokeTest',"/O$test")
     }
+    if (!$SmokeTest) {
+        $stage = Join-Path $target ('setup-' + [guid]::NewGuid().ToString())
+        $defs += "/O$stage"
+    }
     & $compiler @defs (Join-Path $PSScriptRoot 'zinc.iss')
     if ($LASTEXITCODE) {throw 'ISCC failed'}
     if ($SmokeTest) {
@@ -30,6 +34,8 @@ try {
         if ($p.ExitCode -or (Get-FileHash "$dest\Zinc.exe").Hash -ne (Get-FileHash $exe).Hash) {throw 'Setup smoke test failed'}
         Write-Output 'Installed executable matches the release build.'
     } else {
+        New-Item -ItemType Directory -Force dist | Out-Null
+        Copy-Item -LiteralPath "$stage\Zinc-Setup-$version-x64.exe" -Destination dist -Force
         $portable = Join-Path $target 'portable'
         New-Item -ItemType Directory -Force $portable | Out-Null
         Copy-Item $exe "$portable\Zinc.exe" -Force

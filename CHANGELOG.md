@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1 — 2026-12-15
+
+- Load Windows application icons on a background thread, including sessions identified by NT device paths.
+- Place each volume slider, percentage and mute control on one compact row. Fit the window to visible groups.
+- Draw a theme-aware output notification with a volume meter and preview button.
+
 ## 0.3.0 — 2026-12-15
 
 - Adopted the Graphite and Instrument palettes from Iridium and Radon, with light and dark variants.
