@@ -36,25 +36,26 @@ fn notify(h: HWND, op: NOTIFY_ICON_MESSAGE) -> bool {
             .as_ref()
             .map(|x| {
                 if x.mute {
-                    "Без звука".into()
+                    tr!("Muted", "Без звука").into()
                 } else {
                     format!("{}%", x.level)
                 }
             })
             .unwrap_or_default();
-        let text = format!(
+        let text = tr_fmt!(
+            "Zinc  •  {}  {}\nLeft: {}  •  Middle: {}",
             "Zinc  •  {}  {}\nЛКМ: {}  •  Средняя: {}",
             s.snap.name(),
             m,
             if s.settings.swap {
-                "смена выхода"
+                tr!("switch output", "смена выхода")
             } else {
-                "панель"
+                tr!("mixer", "панель")
             },
             if s.settings.swap {
-                "панель"
+                tr!("mixer", "панель")
             } else {
-                "смена выхода"
+                tr!("switch output", "смена выхода")
             }
         );
         drop(s);
@@ -99,6 +100,9 @@ pub fn show(state: &State, yes: bool) {
     unsafe {
         let mut s = state.lock().unwrap();
         s.visible = yes;
+        if yes && let Some(w) = s.wake.take() {
+            let _ = w.send(());
+        }
         let h = HWND(s.hwnd as _);
         s.ctx.request_repaint();
         if yes {
@@ -121,7 +125,12 @@ fn menu(h: HWND, state: &State) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         let snap = state.lock().unwrap().snap.clone();
-        let _ = AppendMenuW(menu, MF_STRING, 1, w!("Открыть Zinc"));
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            1,
+            &HSTRING::from(tr!("Open Zinc", "Открыть Zinc")),
+        );
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         for (i, d) in snap.devices.iter().enumerate() {
             let _ = AppendMenuW(
@@ -136,9 +145,24 @@ fn menu(h: HWND, state: &State) {
             );
         }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, 2, w!("Предыдущий выход"));
-        let _ = AppendMenuW(menu, MF_STRING, 3, w!("Включить / выключить звук"));
-        let _ = AppendMenuW(menu, MF_STRING, 4, w!("Выйти из Zinc"));
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            2,
+            &HSTRING::from(tr!("Previous output", "Предыдущий выход")),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            3,
+            &HSTRING::from(tr!("Toggle mute", "Включить / выключить звук")),
+        );
+        let _ = AppendMenuW(
+            menu,
+            MF_STRING,
+            4,
+            &HSTRING::from(tr!("Quit Zinc", "Выйти из Zinc")),
+        );
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
         let _ = SetForegroundWindow(h);
@@ -159,10 +183,8 @@ fn menu(h: HWND, state: &State) {
             2 => state.lock().unwrap().toggle(),
             3 => volume(state, 0),
             4 => {
+                state.lock().unwrap().events.push(Event::Quit);
                 show(state, true);
-                let mut s = state.lock().unwrap();
-                s.events.push(Event::Quit);
-                s.ctx.request_repaint()
             }
             n if n >= 10 => {
                 if let Some(d) = snap.devices.get(n as usize - 10) {
@@ -190,7 +212,8 @@ fn volume(state: &State, dir: i32) {
 fn keys(h: HWND, state: &State) {
     unsafe {
         let mut s = state.lock().unwrap();
-        s.hotkeys.clear();
+        s.hotkeys = [false; 7];
+        s.mute_fallback = false;
         for (i, k) in [
             b'Z',
             b'X',
@@ -204,17 +227,21 @@ fn keys(h: HWND, state: &State) {
         .enumerate()
         {
             let _ = UnregisterHotKey(Some(h), i as i32 + 1);
-            if s.settings.hotkeys
-                && RegisterHotKey(
-                    Some(h),
-                    i as i32 + 1,
-                    MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
-                    *k as u32,
-                )
-                .is_err()
-            {
-                s.hotkeys
-                    .push_str(["Z ", "X ", "M ", "↑ ", "↓ ", "← ", "→ "][i]);
+            if s.settings.hotkeys {
+                let register = |code| {
+                    RegisterHotKey(
+                        Some(h),
+                        i as i32 + 1,
+                        MOD_CONTROL | MOD_ALT | MOD_NOREPEAT,
+                        code,
+                    )
+                    .is_ok()
+                };
+                s.hotkeys[i] = register(*k as u32);
+                if *k == b'M' && !s.hotkeys[i] && register(VK_F9.0.into()) {
+                    s.hotkeys[i] = true;
+                    s.mute_fallback = true;
+                }
             }
         }
     }
@@ -272,7 +299,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 let ready = notify(h, NIM_MODIFY) || notify(h, NIM_ADD);
                 let mut s = state.lock().unwrap();
                 s.has_icon = ready;
-                if !ready && !s.visible {
+                if !ready && !s.visible && s.wake.is_none() {
                     drop(s);
                     show(state, true)
                 }

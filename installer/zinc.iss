@@ -1,4 +1,4 @@
-#ifndef AppVersion
+﻿#ifndef AppVersion
   #error AppVersion required. Use installer/build.ps1
 #endif
 
@@ -41,7 +41,13 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "uk"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 
+[CustomMessages]
+en.StartInTray=Start Zinc in the system tray when I sign in
+ru.StartInTray=Запускать Zinc в трее при входе в Windows
+uk.StartInTray=Запускати Zinc у треї під час входу в Windows
+
 [Tasks]
+Name: "startup"; Description: "{cm:StartInTray}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -49,10 +55,14 @@ Source: "{#ExeFile}"; DestDir: "{app}"; DestName: "Zinc.exe"; Flags: ignoreversi
 Source: "..\docs\guide.ru.md"; DestDir: "{app}"; Flags: ignoreversion
 
 #ifndef SmokeTest
+[InstallDelete]
+Type: files; Name: "{userstartup}\Zinc.lnk"; Tasks: not startup
+
 [Icons]
+Name: "{userstartup}\Zinc"; Filename: "{app}\Zinc.exe"; Parameters: "--tray"; Tasks: startup
 Name: "{autoprograms}\Zinc"; Filename: "{app}\Zinc.exe"
 Name: "{autodesktop}\Zinc"; Filename: "{app}\Zinc.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\Zinc.exe"; Description: "{cm:LaunchProgram,Zinc}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Zinc.exe"; Parameters: "--tray"; Description: "{cm:LaunchProgram,Zinc}"; Flags: nowait postinstall skipifsilent
 #endif

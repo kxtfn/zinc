@@ -1,4 +1,21 @@
 #![windows_subsystem = "windows"]
+
+use std::sync::atomic::{AtomicBool, Ordering};
+static RUSSIAN: AtomicBool = AtomicBool::new(false);
+macro_rules! tr {
+    ($en:literal,$ru:literal $(,)?) => {
+        if crate::RUSSIAN.load(std::sync::atomic::Ordering::Relaxed) {
+            $ru
+        } else {
+            $en
+        }
+    };
+}
+macro_rules! tr_fmt {
+    ($en:literal,$ru:literal $(,$arg:expr)* $(,)?) => {
+        if crate::RUSSIAN.load(std::sync::atomic::Ordering::Relaxed) { format!($ru $(,$arg)*) } else { format!($en $(,$arg)*) }
+    };
+}
 mod audio;
 mod cli;
 mod eq;
@@ -31,6 +48,7 @@ struct Scene {
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
 struct Settings {
+    russian: bool,
     comm: bool,
     auto_eq: bool,
     swap: bool,
@@ -110,7 +128,9 @@ struct Shared {
     events: Vec<Event>,
     tray: isize,
     has_icon: bool,
-    hotkeys: String,
+    hotkeys: [bool; 7],
+    mute_fallback: bool,
+    wake: Option<Sender<()>>,
     pending: Option<(String, bool)>,
 }
 impl Shared {
@@ -132,8 +152,9 @@ impl Shared {
         if let Some(id) = self.snap.next(&self.last, &self.settings.favorites) {
             self.switch(id, false)
         } else {
-            self.events
-                .push(Event::Message("Нет второго выхода".into()))
+            self.events.push(Event::Message(
+                tr!("No other output available", "Нет второго выхода").into(),
+            ))
         }
         self.ctx.request_repaint()
     }
@@ -156,13 +177,17 @@ fn main() {
         return;
     }
     unsafe {
-        if std::env::var_os("ZINC_UI_TEST").is_none()
+        if arg != "--d3d"
+            && std::env::var_os("ZINC_UI_TEST").is_none()
             && let Ok(h) = FindWindowW(w!("ZincTrayWindowV2"), PCWSTR::null())
         {
-            let _ = PostMessageW(Some(h), WM_APP + 2, WPARAM(0), LPARAM(0));
+            if arg != "--tray" {
+                let _ = PostMessageW(Some(h), WM_APP + 2, WPARAM(0), LPARAM(0));
+            }
             return;
         }
     }
+    let (state, audio) = ui::App::start(arg == "--tray");
     let d3d = arg == "--d3d";
     let mut opts = eframe::NativeOptions {
         renderer: if d3d {
@@ -186,12 +211,14 @@ fn main() {
                 .find(|a| a.get_info().device_type != wgpu::DeviceType::Cpu)
                 .or_else(|| adapters.first())
                 .cloned()
-                .ok_or("Нет Direct3D".into())
+                .ok_or(tr!("Direct3D unavailable", "Нет Direct3D").into())
         }));
     }
-    if let Err(err) =
-        eframe::run_native("Zinc", opts, Box::new(|cc| Ok(Box::new(ui::App::new(cc)))))
-    {
+    if let Err(err) = eframe::run_native(
+        "Zinc",
+        opts,
+        Box::new(|cc| Ok(Box::new(ui::App::new(cc, state, audio)))),
+    ) {
         if !d3d
             && let Ok(exe) = std::env::current_exe()
             && std::process::Command::new(exe).arg("--d3d").spawn().is_ok()
@@ -211,4 +238,15 @@ fn main() {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn AttachConsole(id: u32) -> i32;
+}
+
+#[test]
+fn legacy_settings_default_to_english_and_remember_russian() {
+    let mut settings: Settings = serde_json::from_str(r#"{"dark":true,"step":4}"#).unwrap();
+    assert!(!settings.russian);
+    settings.russian = true;
+    let restored: Settings =
+        serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
+    assert!(restored.russian && restored.dark);
+    assert_eq!(restored.step, 4);
 }

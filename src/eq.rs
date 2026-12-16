@@ -2,14 +2,16 @@ use super::*;
 use std::f64::consts::TAU;
 use windows::Win32::{Media::Audio::*, UI::Controls::Dialogs::*};
 pub const FREQ: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-pub const BANK: [(&str, [i8; 10]); 6] = [
-    ("Ровно", [0; 10]),
-    ("Бас", [4, 5, 3, 1, 0, 0, 0, 0, 0, 0]),
-    ("Речь", [-5, -4, -3, -2, 0, 2, 3, 2, 0, -2]),
-    ("Игры", [-3, -2, -1, -1, 0, 1, 3, 2, 1, 0]),
-    ("Ночь", [-6, -5, -3, -1, 0, 1, 2, 0, -2, -4]),
-    ("Музыка", [2, 3, 1, 0, -1, -1, 0, 1, 2, 1]),
-];
+pub fn bank() -> [(&'static str, [i8; 10]); 6] {
+    [
+        (tr!("Flat", "Ровно"), [0; 10]),
+        (tr!("Bass", "Бас"), [4, 5, 3, 1, 0, 0, 0, 0, 0, 0]),
+        (tr!("Voice", "Речь"), [-5, -4, -3, -2, 0, 2, 3, 2, 0, -2]),
+        (tr!("Games", "Игры"), [-3, -2, -1, -1, 0, 1, 3, 2, 1, 0]),
+        (tr!("Night", "Ночь"), [-6, -5, -3, -1, 0, 1, 2, 0, -2, -4]),
+        (tr!("Music", "Музыка"), [2, 3, 1, 0, -1, -1, 0, 1, 2, 1]),
+    ]
+}
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq, Debug)]
 pub struct Profile {
     pub bands: [f32; 10],
@@ -18,14 +20,15 @@ pub struct Profile {
 impl Profile {
     pub fn named(i: usize) -> Self {
         Self {
-            bands: BANK[i].1.map(f32::from),
+            bands: bank()[i].1.map(f32::from),
             bypass: false,
         }
     }
     pub fn name(&self) -> &'static str {
-        BANK.iter()
+        bank()
+            .iter()
             .find(|x| x.1.map(f32::from) == self.bands)
-            .map_or("Свой", |x| x.0)
+            .map_or(tr!("Custom", "Свой"), |x| x.0)
     }
     pub fn pre(&self) -> f32 {
         if self.bypass {
@@ -118,11 +121,14 @@ impl Clip {
         use std::io::Read;
         let mut bytes = Vec::new();
         std::fs::File::open(&path)
-            .map_err(|_| "Не удалось открыть файл")?
+            .map_err(|_| tr!("Could not open the file", "Не удалось открыть файл"))?
             .take(16 * 1024 * 1024)
             .read_to_end(&mut bytes)
-            .map_err(|_| "Ошибка чтения")?;
-        let bad = "Нужен WAV PCM 16 бит, моно или стерео";
+            .map_err(|_| tr!("Read error", "Ошибка чтения"))?;
+        let bad = tr!(
+            "Choose a mono or stereo 16-bit PCM WAV file",
+            "Нужен WAV PCM 16 бит, моно или стерео"
+        );
         if bytes.len() < 44 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
             return Err(bad);
         }
@@ -188,7 +194,7 @@ impl Clip {
             rate,
             channels: 1,
             samples,
-            name: "Демо • 6 секунд".into(),
+            name: String::new(),
         }
     }
     fn render(&self, p: &Profile) -> Vec<u8> {
@@ -268,7 +274,7 @@ fn audio_filters() {
 }
 #[test]
 fn presets() {
-    for (i, (name, _)) in BANK.iter().enumerate() {
+    for (i, (name, _)) in bank().iter().enumerate() {
         let p = Profile::named(i);
         assert_eq!(*name, p.name());
         assert!(p.pre() <= 0.)

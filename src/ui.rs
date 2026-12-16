@@ -84,34 +84,73 @@ pub struct App {
     pin: bool,
 }
 impl App {
-    pub fn new(cc: &eframe::CreationContext) -> Self {
-        theme::setup(&cc.egui_ctx);
+    pub fn start(hidden: bool) -> (State, std::thread::JoinHandle<()>) {
         let settings = Settings::load();
+        RUSSIAN.store(settings.russian, Ordering::Relaxed);
+        let (wake, wait) = std::sync::mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let state = Arc::new(Mutex::new(Shared {
+            settings: settings.clone(),
+            last: settings.last.clone(),
+            ctx: Default::default(),
+            snap: Default::default(),
+            tx,
+            visible: !hidden,
+            wake: hidden.then_some(wake),
+            hwnd: 0,
+            tray: 0,
+            has_icon: false,
+            hotkeys: [false; 7],
+            mute_fallback: false,
+            events: vec![],
+            pending: None,
+        }));
+        let a = state.clone();
+        let audio = std::thread::spawn(move || audio::worker(a, rx));
+        let t = state.clone();
+        std::thread::spawn(move || {
+            tray::run(t.clone());
+            tray::show(&t, true)
+        });
+
+        if hidden {
+            if wait.recv_timeout(Duration::from_secs(12)).is_err() {
+                if state.lock().unwrap().has_icon {
+                    let _ = wait.recv();
+                } else {
+                    tray::show(&state, true);
+                }
+            }
+            if state
+                .lock()
+                .unwrap()
+                .events
+                .iter()
+                .any(|e| matches!(e, Event::Quit))
+            {
+                std::process::exit(0)
+            }
+        }
+        (state, audio)
+    }
+    pub fn new(
+        cc: &eframe::CreationContext,
+        state: State,
+        audio: std::thread::JoinHandle<()>,
+    ) -> Self {
+        let settings = {
+            let mut s = state.lock().unwrap();
+            s.ctx = cc.egui_ctx.clone();
+            s.settings.clone()
+        };
+        theme::setup(&cc.egui_ctx);
+
         theme::palette(&cc.egui_ctx, settings.instrument);
         cc.egui_ctx.set_theme(if settings.dark {
             egui::Theme::Dark
         } else {
             egui::Theme::Light
         });
-        let (tx, rx) = std::sync::mpsc::channel();
-        let state = Arc::new(Mutex::new(Shared {
-            settings: settings.clone(),
-            last: settings.last.clone(),
-            ctx: cc.egui_ctx.clone(),
-            snap: Default::default(),
-            tx,
-            visible: true,
-            hwnd: 0,
-            tray: 0,
-            has_icon: false,
-            hotkeys: String::new(),
-            events: vec![],
-            pending: None,
-        }));
-        let a = state.clone();
-        let audio = Some(std::thread::spawn(move || audio::worker(a, rx)));
-        let t = state.clone();
-        std::thread::spawn(move || tray::run(t));
         Self {
             state,
             page: 0,
@@ -129,7 +168,7 @@ impl App {
             scene_name: String::new(),
             scene: None,
             undo: None,
-            audio,
+            audio: Some(audio),
             icons: icons::Cache::new(cc.egui_ctx.clone()),
             layout: None,
             pin: false,
@@ -146,7 +185,10 @@ impl App {
     fn save(&mut self) {
         self.settings.last = self.state.lock().unwrap().last.clone();
         if self.settings.save().is_err() {
-            self.note("Не удалось сохранить настройки")
+            self.note(tr!(
+                "Could not save settings",
+                "Не удалось сохранить настройки"
+            ))
         }
         self.dirty = None
     }
@@ -158,7 +200,7 @@ impl App {
     }
     fn switch(&mut self, id: String, input: bool) {
         self.state.lock().unwrap().switch(id, input);
-        self.note("Переключение…")
+        self.note(tr!("Switching…", "Переключение…"))
     }
     fn header(&mut self, ui: &mut Ui) {
         ui.horizontal(|ui| {
@@ -181,14 +223,14 @@ impl App {
                 t.text,
             );
             ui.label(RichText::new("Zinc").font(theme::semibold(17.)));
-            ui.colored_label(t.faint, " /  Микшер громкости");
+            ui.colored_label(t.faint, tr!(" /  Volume mixer", " /  Микшер громкости"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let icon = self.state.lock().unwrap().has_icon;
                 if ui
                     .button(if icon {
-                        "В трей"
+                        tr!("To tray", "В трей")
                     } else {
-                        "Свернуть"
+                        tr!("Minimize", "Свернуть")
                     })
                     .clicked()
                 {
@@ -199,7 +241,10 @@ impl App {
                             .send_viewport_cmd(egui::ViewportCommand::Minimized(true))
                     }
                 }
-                if ui.selectable_label(self.pin, "Поверх").clicked() {
+                if ui
+                    .selectable_label(self.pin, tr!("On top", "Поверх"))
+                    .clicked()
+                {
                     self.pin = !self.pin;
                     ui.ctx()
                         .send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.pin {
@@ -213,9 +258,14 @@ impl App {
         ui.add_space(5.);
         let w = (ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.;
         ui.horizontal(|ui| {
-            for (i, n) in ["Микшер", "Выходы", "Эквалайзер", "Настройки"]
-                .iter()
-                .enumerate()
+            for (i, n) in [
+                tr!("Mixer", "Микшер"),
+                tr!("Outputs", "Выходы"),
+                tr!("Equalizer", "Эквалайзер"),
+                tr!("Settings", "Настройки"),
+            ]
+            .iter()
+            .enumerate()
             {
                 if tab(ui, self.page == i, n, w) {
                     self.page = i
@@ -278,7 +328,7 @@ impl App {
                             let expanded = self.open.iter().any(|k| k == key);
                             if ui
                                 .small_button(if expanded { "−" } else { "+" })
-                                .on_hover_text("Показать сессии")
+                                .on_hover_text(tr!("Show sessions", "Показать сессии"))
                                 .clicked()
                             {
                                 flip(&mut self.open, key.into())
@@ -376,11 +426,11 @@ impl App {
                     "\u{e767}"
                 };
                 let label = if mute {
-                    "Включить звук"
+                    tr!("Unmute", "Включить звук")
                 } else if mixed {
-                    "Частично заглушено"
+                    tr!("Partially muted", "Частично заглушено")
                 } else {
-                    "Заглушить"
+                    tr!("Mute", "Заглушить")
                 };
                 let response = ui
                     .add_sized(
@@ -405,9 +455,9 @@ impl App {
                     ui.menu_button("•••", |ui| {
                         if ui
                             .button(if self.settings.pinned.contains(&key.to_string()) {
-                                "Открепить"
+                                tr!("Unpin", "Открепить")
                             } else {
-                                "Закрепить"
+                                tr!("Pin", "Закрепить")
                             })
                             .clicked()
                         {
@@ -417,9 +467,9 @@ impl App {
                         }
                         if ui
                             .button(if self.filter == 2 {
-                                "Вернуть в список"
+                                tr!("Restore", "Вернуть в список")
                             } else {
-                                "Скрыть"
+                                tr!("Hide", "Скрыть")
                             })
                             .clicked()
                         {
@@ -427,7 +477,8 @@ impl App {
                             self.changed();
                             ui.close()
                         }
-                        if rows.len() > 1 && ui.button("Выровнять уровни").clicked()
+                        if rows.len() > 1
+                            && ui.button(tr!("Match levels", "Выровнять уровни")).clicked()
                         {
                             self.write(
                                 rows.iter()
@@ -473,11 +524,14 @@ impl App {
         let snap = self.snap.clone();
         panel(ui, |ui| {
             ui.horizontal(|ui| {
-                tag(ui, "ВЫХОД");
-                if ui.small_button("⇄  Предыдущий").clicked() {
+                tag(ui, tr!("OUTPUT", "ВЫХОД"));
+                if ui
+                    .small_button(tr!("⇄  Previous", "⇄  Предыдущий"))
+                    .clicked()
+                {
                     self.state.lock().unwrap().toggle()
                 }
-                if snap.devices.len() > 3 && ui.small_button("Все").clicked() {
+                if snap.devices.len() > 3 && ui.small_button(tr!("All", "Все")).clicked() {
                     self.page = 1
                 }
             });
@@ -518,8 +572,15 @@ impl App {
         });
         ui.add_space(6.);
         ui.horizontal(|ui| {
-            tag(ui, "ПРИЛОЖЕНИЯ");
-            for (i, t) in ["Все", "Активны", "Скрытые"].iter().enumerate() {
+            tag(ui, tr!("APPLICATIONS", "ПРИЛОЖЕНИЯ"));
+            for (i, t) in [
+                tr!("All", "Все"),
+                tr!("Active", "Активны"),
+                tr!("Hidden", "Скрытые"),
+            ]
+            .iter()
+            .enumerate()
+            {
                 ui.selectable_value(&mut self.filter, i, *t);
             }
         });
@@ -551,7 +612,10 @@ impl App {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if groups.is_empty() {
-                    ui.label("Нет подходящих сессий на этом выходе");
+                    ui.label(tr!(
+                        "No matching sessions on this output",
+                        "Нет подходящих сессий на этом выходе"
+                    ));
                 }
                 for (k, rows) in groups {
                     ui.painter().hline(
@@ -572,7 +636,12 @@ impl App {
                                 self.level(
                                     ui,
                                     &r.id,
-                                    &format!("Сессия {}   ·   PID {}", i + 1, r.pid),
+                                    &tr_fmt!(
+                                        "Session {}   ·   PID {}",
+                                        "Сессия {}   ·   PID {}",
+                                        i + 1,
+                                        r.pid
+                                    ),
                                     std::slice::from_ref(r),
                                     false,
                                 )
@@ -583,12 +652,12 @@ impl App {
             });
     }
     fn devices(&mut self, ui: &mut Ui) {
-        tag(ui, "ВОСПРОИЗВЕДЕНИЕ");
+        tag(ui, tr!("PLAYBACK", "ВОСПРОИЗВЕДЕНИЕ"));
         for d in self.snap.devices.clone() {
             ui.horizontal(|ui| {
                 if ui
                     .selectable_label(self.settings.favorites.contains(&d.id), "★")
-                    .on_hover_text("Избранное")
+                    .on_hover_text(tr!("Favorite", "Избранное"))
                     .clicked()
                 {
                     flip(&mut self.settings.favorites, d.id.clone());
@@ -605,24 +674,30 @@ impl App {
             });
         }
         if let Some(comm) = self.snap.devices.iter().find(|d| d.id == self.snap.comm) {
-            ui.weak(format!("Связь  ·  {}", comm.name));
+            ui.weak(tr_fmt!("Communications  ·  {}", "Связь  ·  {}", comm.name));
         }
         if ui
-            .checkbox(&mut self.settings.comm, "Менять также устройство связи")
+            .checkbox(
+                &mut self.settings.comm,
+                tr!(
+                    "Also switch the communications device",
+                    "Менять также устройство связи"
+                ),
+            )
             .changed()
         {
             self.changed()
         }
         ui.separator();
-        tag(ui, "МИКРОФОН");
+        tag(ui, tr!("MICROPHONE", "МИКРОФОН"));
         for d in self.snap.inputs.clone() {
             if tab(ui, d.id == self.snap.input, &d.name, ui.available_width()) {
                 self.switch(d.id, true)
             }
         }
         ui.separator();
-        ui.label("Нажатие сразу меняет устройство Windows. Приложения с закреплённым выходом могут продолжить играть на нём.");
-        if ui.button("Звук Windows").clicked() {
+        ui.label(tr!("Click a device to switch immediately. Apps assigned to a specific output may continue using it.", "Нажатие сразу меняет устройство Windows. Приложения с закреплённым выходом могут продолжить играть на нём."));
+        if ui.button(tr!("Windows sound", "Звук Windows")).clicked() {
             unsafe {
                 windows::Win32::UI::Shell::ShellExecuteW(
                     None,
@@ -644,7 +719,7 @@ impl App {
         let old = p.clone();
         tag(ui, self.snap.name());
         ui.horizontal_wrapped(|ui| {
-            for (i, (n, _)) in eq::BANK.iter().enumerate() {
+            for (i, (n, _)) in eq::bank().iter().enumerate() {
                 if ui.selectable_label(p.name() == *n, *n).clicked() {
                     p = eq::Profile::named(i)
                 }
@@ -688,24 +763,34 @@ impl App {
             });
         });
         ui.horizontal(|ui| {
-            ui.checkbox(&mut p.bypass, "Без EQ");
-            ui.label(format!("{}   ·   предусиление {:.1} дБ", p.name(), p.pre()));
+            ui.checkbox(&mut p.bypass, tr!("Bypass EQ", "Без EQ"));
+            ui.label(tr_fmt!(
+                "{}   ·   preamp {:.1} dB",
+                "{}   ·   предусиление {:.1} дБ",
+                p.name(),
+                p.pre()
+            ));
         });
         if old != p {
             self.settings.profiles.insert(id, p.clone());
             self.changed()
         }
         ui.separator();
-        tag(ui, "ПРЕДПРОСЛУШИВАНИЕ");
-        ui.label(&self.clip.name);
+        tag(ui, tr!("PREVIEW", "ПРЕДПРОСЛУШИВАНИЕ"));
+        ui.label(if self.clip.name.is_empty() {
+            tr!("Demo • 6 seconds", "Демо • 6 секунд")
+        } else {
+            &self.clip.name
+        });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Слушать").clicked() && !self.player.play(&self.clip, &p) {
-                self.note("Ошибка воспроизведения")
+            if ui.button(tr!("Play", "Слушать")).clicked() && !self.player.play(&self.clip, &p)
+            {
+                self.note(tr!("Playback failed", "Ошибка воспроизведения"))
             }
-            if ui.button("Стоп").clicked() {
+            if ui.button(tr!("Stop", "Стоп")).clicked() {
                 self.player.stop()
             }
-            if ui.button("Открыть WAV").clicked() {
+            if ui.button(tr!("Open WAV", "Открыть WAV")).clicked() {
                 let h = self.state.lock().unwrap().hwnd;
                 if let Some(path) = eq::pick(h) {
                     match eq::Clip::load(path) {
@@ -717,33 +802,45 @@ impl App {
                     }
                 }
             }
-            if ui.button("Демо").clicked() {
+            if ui.button(tr!("Demo", "Демо")).clicked() {
                 self.player.stop();
                 self.clip = eq::Clip::demo()
             }
         });
-        ui.weak("Первые 15 секунд WAV PCM 16 бит. Нажмите «Слушать» после изменения полос. Профиль запоминается для каждого выхода.");
+        ui.weak(tr!("Preview the first 15 seconds of a 16-bit PCM WAV. Click Play again after adjusting the bands. Each output keeps its own profile.", "Первые 15 секунд WAV PCM 16 бит. Нажмите «Слушать» после изменения полос. Профиль запоминается для каждого выхода."));
         ui.separator();
         if ui
             .checkbox(
                 &mut self.settings.auto_eq,
-                "Обновлять Zinc-EQ.txt при смене выхода и настроек",
+                tr!(
+                    "Update Zinc-EQ.txt when the output or settings change",
+                    "Обновлять Zinc-EQ.txt при смене выхода и настроек"
+                ),
             )
             .changed()
         {
             self.changed();
             self.state.lock().unwrap().send(Command::Refresh)
         }
-        if ui.button("Экспорт для Equalizer APO").clicked() {
+        if ui
+            .button(tr!("Export for Equalizer APO", "Экспорт для Equalizer APO"))
+            .clicked()
+        {
             match p.export() {
                 Ok(path) => {
                     ui.ctx().copy_text(path.display().to_string());
-                    self.note("Путь к Zinc-EQ.txt скопирован")
+                    self.note(tr!(
+                        "Copied the path to Zinc-EQ.txt",
+                        "Путь к Zinc-EQ.txt скопирован"
+                    ))
                 }
-                Err(_) => self.note("Не удалось записать файл EQ"),
+                Err(_) => self.note(tr!(
+                    "Could not write the EQ file",
+                    "Не удалось записать файл EQ"
+                )),
             }
         }
-        ui.weak("Встроенный EQ действует на предпрослушивание. Для всего звука нужен Equalizer APO с подключённым файлом Zinc-EQ.txt. Экспорт обновляет один общий файл.");
+        ui.weak(tr!("The built-in EQ affects previews only. For system audio, include Zinc-EQ.txt in Equalizer APO. Export updates one shared file.", "Встроенный EQ действует на предпрослушивание. Для всего звука нужен Equalizer APO с подключённым файлом Zinc-EQ.txt. Экспорт обновляет один общий файл."));
     }
     fn capture(&self, name: String) -> Scene {
         let mut levels = BTreeMap::new();
@@ -771,7 +868,7 @@ impl App {
     }
     fn apply(&mut self, scene: Scene) {
         if !self.snap.devices.iter().any(|d| d.id == scene.output) {
-            self.note("Выход сцены отключён");
+            self.note(tr!("Scene output disconnected", "Выход сцены отключён"));
             return;
         }
         if self.snap.output != scene.output {
@@ -803,18 +900,38 @@ impl App {
         if !scene.input.is_empty() && self.snap.input != scene.input {
             self.switch(scene.input, true)
         }
-        self.note(format!(
+        self.note(tr_fmt!(
+            "Scene “{}”   ·   apps skipped: {skipped}",
             "Сцена «{}»   ·   пропущено приложений: {skipped}",
             scene.name
         ))
     }
     fn options(&mut self, ui: &mut Ui) {
-        tag(ui, "СЦЕНЫ");
-        ui.weak("Сохраняются текущий выход, уровни приложений, групповой mute и профиль EQ. Общая громкость не меняется.");
+        ui.horizontal(|ui| {
+            tag(ui, tr!("LANGUAGE", "ЯЗЫК"));
+            for (ru, label) in [(false, "English"), (true, "Русский")] {
+                if ui
+                    .selectable_value(&mut self.settings.russian, ru, label)
+                    .changed()
+                {
+                    RUSSIAN.store(ru, Ordering::Relaxed);
+                    self.changed();
+                    self.save();
+                    self.state.lock().unwrap().send(Command::Refresh);
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        ui.separator();
+        tag(ui, tr!("SCENES", "СЦЕНЫ"));
+        ui.weak(tr!("Save the output, app levels, group mute and EQ profile. Master volume stays unchanged.", "Сохраняются текущий выход, уровни приложений, групповой mute и профиль EQ. Общая громкость не меняется."));
         if ui
             .checkbox(
                 &mut self.settings.include_input,
-                "Включать микрофон в новые сцены",
+                tr!(
+                    "Include microphone in new scenes",
+                    "Включать микрофон в новые сцены"
+                ),
             )
             .changed()
         {
@@ -823,20 +940,20 @@ impl App {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.scene_name)
-                    .hint_text("Название сцены")
+                    .hint_text(tr!("Scene name", "Название сцены"))
                     .desired_width(ui.available_width() - 113.)
                     .char_limit(32),
             );
             if ui
                 .add_enabled(
                     !self.scene_name.trim().is_empty() && !self.snap.output.is_empty(),
-                    Button::new("Сохранить"),
+                    Button::new(tr!("Save", "Сохранить")),
                 )
                 .clicked()
             {
                 let s = self.capture(self.scene_name.trim().into());
                 if self.settings.scenes.iter().any(|x| x.name == s.name) {
-                    self.note("Такое имя уже есть")
+                    self.note(tr!("This name is already in use", "Такое имя уже есть"))
                 } else {
                     self.settings.scenes.push(s);
                     self.scene_name.clear();
@@ -849,13 +966,14 @@ impl App {
             ui.horizontal(|ui| {
                 if ui
                     .button(&s.name)
-                    .on_hover_text("Применить сцену")
+                    .on_hover_text(tr!("Apply scene", "Применить сцену"))
                     .clicked()
                 {
-                    self.undo = Some((Instant::now(), self.capture("Отмена".into())));
+                    self.undo =
+                        Some((Instant::now(), self.capture(tr!("Cancel", "Отмена").into())));
                     self.apply(s)
                 }
-                if ui.small_button("Удалить").clicked() {
+                if ui.small_button(tr!("Delete", "Удалить")).clicked() {
                     remove = true
                 }
             });
@@ -867,29 +985,38 @@ impl App {
         }
         if let Some((t, s)) = self.undo.clone()
             && t.elapsed().as_secs() < 10
-            && ui.button("Отменить сцену").clicked()
+            && ui.button(tr!("Undo scene", "Отменить сцену")).clicked()
         {
             self.undo = None;
             self.apply(s)
         }
         ui.separator();
         ui.horizontal(|ui| {
-            tag(ui, "ТРЕЙ И КЛАВИШИ");
-            if ui.small_button("Проверить уведомление").clicked() {
+            tag(ui, tr!("TRAY & SHORTCUTS", "ТРЕЙ И КЛАВИШИ"));
+            if ui
+                .small_button(tr!("Test notification", "Проверить уведомление"))
+                .clicked()
+            {
                 tray::post(self.state.lock().unwrap().tray, WM_APP + 4);
             }
         });
         if ui
             .checkbox(
                 &mut self.settings.swap,
-                "ЛКМ меняет выход, средняя открывает панель",
+                tr!(
+                    "Left-click switches output, middle-click opens the mixer",
+                    "ЛКМ меняет выход, средняя открывает панель"
+                ),
             )
             .changed()
         {
             self.changed()
         }
         if ui
-            .checkbox(&mut self.settings.hotkeys, "Глобальные сочетания")
+            .checkbox(
+                &mut self.settings.hotkeys,
+                tr!("Global shortcuts", "Глобальные сочетания"),
+            )
             .changed()
         {
             self.changed();
@@ -897,22 +1024,43 @@ impl App {
             tray::post(h, WM_APP + 3)
         }
         if !self.state.lock().unwrap().has_icon {
-            ui.weak("Трей недоступен. Используйте сочетания клавиш. Zinc повторит подключение.");
+            ui.weak(tr!(
+                "Tray unavailable. Zinc will retry automatically.",
+                "Трей недоступен. Используйте сочетания клавиш. Zinc повторит подключение."
+            ));
         }
-        ui.weak("Ctrl + Alt + ← / →    Громкость активного приложения");
-        ui.label("Ctrl + Alt + Z    Панель     ·     X    Смена выхода\nCtrl + Alt + M    Звук        ·     ↑ / ↓    Громкость");
-        let hot = self.state.lock().unwrap().hotkeys.clone();
-        if !hot.is_empty() {
-            ui.label(format!("Не зарегистрированы: {hot}"));
+        if self.settings.hotkeys {
+            let (keys, backup) = {
+                let s = self.state.lock().unwrap();
+                (s.hotkeys, s.mute_fallback)
+            };
+            ui.horizontal_wrapped(|ui| {
+                for (i, (key, action)) in [
+                    ("Z", tr!("Mixer", "Микшер")),
+                    ("X", tr!("Output", "Выход")),
+                    (if backup { "F9" } else { "M" }, tr!("Mute", "Звук")),
+                    ("↑", "+"),
+                    ("↓", "−"),
+                    ("←", tr!("App −", "Приложение −")),
+                    ("→", tr!("App +", "Приложение +")),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    if keys[i] {
+                        ui.weak(format!("Ctrl+Alt+{key}  {action}"));
+                    }
+                }
+            });
         }
         if ui
-            .add(Slider::new(&mut self.settings.step, 1..=10).text("Шаг, %"))
+            .add(Slider::new(&mut self.settings.step, 1..=10).text(tr!("Step, %", "Шаг, %")))
             .changed()
         {
             self.changed()
         }
         ui.horizontal(|ui| {
-            tag(ui, "ПАЛИТРА");
+            tag(ui, tr!("PALETTE", "ПАЛИТРА"));
             if ui
                 .selectable_value(&mut self.settings.instrument, false, "Graphite")
                 .clicked()
@@ -925,7 +1073,7 @@ impl App {
             }
         });
         if ui
-            .checkbox(&mut self.settings.dark, "Тёмная тема")
+            .checkbox(&mut self.settings.dark, tr!("Dark theme", "Тёмная тема"))
             .changed()
         {
             self.changed()
@@ -933,7 +1081,7 @@ impl App {
         ui.separator();
         ui.horizontal(|ui| {
             ui.weak(concat!("Zinc  ", env!("CARGO_PKG_VERSION")));
-            if ui.button("Выйти из Zinc").clicked() {
+            if ui.button(tr!("Quit Zinc", "Выйти из Zinc")).clicked() {
                 self.exit = true
             }
         });
@@ -963,9 +1111,9 @@ impl App {
                         self.apply(s)
                     } else {
                         self.note(if input {
-                            "Микрофон переключён".to_string()
+                            tr!("Microphone switched", "Микрофон переключён").to_string()
                         } else {
-                            format!("Выход  ·  {}", self.snap.name())
+                            tr_fmt!("Output  ·  {}", "Выход  ·  {}", self.snap.name())
                         })
                     }
                 }
@@ -1139,7 +1287,8 @@ impl eframe::App for App {
                     if self.page == 0 && self.until > Instant::now() {
                         self.status.chars().take(43).collect::<String>()
                     } else {
-                        format!(
+                        tr_fmt!(
+                            "Outputs: {}    /    Sessions: {}",
                             "Выходы: {}    /    Сессии: {}",
                             self.snap.devices.len(),
                             self.snap.rows.len()

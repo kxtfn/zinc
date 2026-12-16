@@ -51,7 +51,7 @@ impl Snapshot {
         self.devices
             .iter()
             .find(|d| d.id == self.output)
-            .map_or("Нет выхода", |d| &d.name)
+            .map_or(tr!("No output", "Нет выхода"), |d| &d.name)
     }
     pub fn next(&self, last: &str, fav: &[String]) -> Option<String> {
         let alt = |v: &&String| **v != self.output && self.devices.iter().any(|d| d.id == **v);
@@ -110,7 +110,10 @@ fn devices(e: &IMMDeviceEnumerator, flow: EDataFlow) -> Result<Vec<Device>> {
 fn identity(pid: u32, id: &str) -> (String, String) {
     unsafe {
         if pid == 0 {
-            return ("system".into(), "Звуки Windows".into());
+            return (
+                "system".into(),
+                tr!("Windows sounds", "Звуки Windows").into(),
+            );
         }
         let mut buf = [0u16; 32768];
         let mut len = buf.len() as u32;
@@ -152,7 +155,7 @@ fn identity(pid: u32, id: &str) -> (String, String) {
             }
             let _ = CloseHandle(h);
         }
-        (id.into(), format!("Процесс {pid}"))
+        (id.into(), tr_fmt!("Process {pid}", "Процесс {pid}"))
     }
 }
 // Optional, undocumented Windows interface. Only the endpoint setter is called.
@@ -179,11 +182,15 @@ fn switch(
     flow: EDataFlow,
     comm: bool,
 ) -> std::result::Result<(), String> {
-    let p =
-        policy().map_err(|_| "Windows не поддерживает прямой выбор. Откройте настройки звука.")?;
+    let p = policy().map_err(|_| {
+        tr!(
+            "Direct switching is unavailable. Open Windows sound settings.",
+            "Windows не поддерживает прямой выбор. Откройте настройки звука."
+        )
+    })?;
     let list = devices(e, flow).map_err(|x| x.to_string())?;
     if !list.iter().any(|x| x.id == id) {
-        return Err("Устройство отключено".into());
+        return Err(tr!("Device disconnected", "Устройство отключено").into());
     }
     let mut roles = vec![eConsole, eMultimedia];
     if comm {
@@ -215,7 +222,11 @@ fn switch(
             let _ = set(old, r);
         }
     }
-    Err("Windows не подтвердила смену. Проверьте выходы в настройках звука.".into())
+    Err(tr!(
+        "Windows did not confirm the change. Check your sound settings.",
+        "Windows не подтвердила смену. Проверьте выходы в настройках звука."
+    )
+    .into())
 }
 struct Session {
     row: Row,
@@ -377,7 +388,7 @@ pub fn probe() -> Result<()> {
 }
 pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
     if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
-        shared.lock().unwrap().snap.error = "Ошибка COM".into();
+        shared.lock().unwrap().snap.error = tr!("COM error", "Ошибка COM").into();
         return;
     }
     let mut a = Engine::default();
@@ -404,7 +415,9 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
                             Err(msg) => Event::Message(msg),
                         });
                     } else {
-                        event = Some(Event::Message("Нет аудиослужбы".into()))
+                        event = Some(Event::Message(
+                            tr!("Audio service unavailable", "Нет аудиослужбы").into(),
+                        ))
                     }
                     refresh = Instant::now()
                 }
@@ -425,12 +438,22 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
                         );
                         for ((id, _), v) in rows.into_iter().zip(values) {
                             if a.set(id, Some(v), None).is_err() {
-                                event = Some(Event::Message("Ошибка изменения громкости".into()));
+                                event = Some(Event::Message(
+                                    tr!(
+                                        "Could not change the volume",
+                                        "Ошибка изменения громкости"
+                                    )
+                                    .into(),
+                                ));
                             }
                         }
                     } else {
                         event = Some(Event::Message(
-                            "Нет звуковой сессии у активного окна".into(),
+                            tr!(
+                                "No audio session for the active window",
+                                "Нет звуковой сессии у активного окна"
+                            )
+                            .into(),
                         ))
                     }
                 }
@@ -441,11 +464,15 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
                             .filter(|(id, v, m)| a.set(id, *v, *m).is_err())
                             .count();
                         if n > 0 {
-                            event =
-                                Some(Event::Message(format!("Не удалось изменить каналов: {n}")))
+                            event = Some(Event::Message(tr_fmt!(
+                                "Channels skipped: {n}",
+                                "Не удалось изменить каналов: {n}"
+                            )))
                         }
                     } else {
-                        event = Some(Event::Message("Выход изменился".into()))
+                        event = Some(Event::Message(
+                            tr!("The output changed", "Выход изменился").into(),
+                        ))
                     }
                 }
             }
@@ -462,7 +489,11 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
                 a.snap.output.clear();
                 a.master = None;
                 a.sessions.clear();
-                a.snap.error = "Нет активного выхода. Ожидание подключения…".into();
+                a.snap.error = tr!(
+                    "Waiting for an audio output…",
+                    "Нет активного выхода. Ожидание подключения…"
+                )
+                .into();
                 e = None
             }
             refresh = Instant::now() + Duration::from_millis(if visible { 700 } else { 2000 });
@@ -511,8 +542,13 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
             let (p, _) = scheduled.take().unwrap();
             if p.export().is_err() {
                 let mut s = shared.lock().unwrap();
-                s.events
-                    .push(Event::Message("Не удалось обновить Zinc-EQ.txt".into()));
+                s.events.push(Event::Message(
+                    tr!(
+                        "Could not update Zinc-EQ.txt",
+                        "Не удалось обновить Zinc-EQ.txt"
+                    )
+                    .into(),
+                ));
                 s.ctx.request_repaint();
             }
             exported = Some(p);

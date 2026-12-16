@@ -90,7 +90,7 @@ fn paint(dc: HDC, card: &Card, width: i32) {
         DT_CENTER,
     );
     text(
-        "ВЫХОД ЗВУКА",
+        tr!("AUDIO OUTPUT", "ВЫХОД ЗВУКА"),
         bounds(62, 5, 220, 23),
         w!("Segoe UI"),
         10,
@@ -108,7 +108,7 @@ fn paint(dc: HDC, card: &Card, width: i32) {
         DT_LEFT,
     );
     let pct = if card.mute {
-        "Выкл".into()
+        tr!("Off", "Выкл").into()
     } else {
         card.level.map_or("—".into(), |v| format!("{v}%"))
     };

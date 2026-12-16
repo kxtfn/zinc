@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0 — 2026-12-16
+
+- Start Zinc in the system tray at Windows sign-in. Setup enables this by default. Click the tray icon to open the mixer.
+- Switch between English and Russian in Settings without restarting. English is the default, including on upgrade.
+- Show only active shortcuts. If Ctrl + Alt + M is taken, Zinc tries Ctrl + Alt + F9 to toggle mute.
+- Для русского интерфейса откройте Settings → Language → Русский. Перед обновлением выйдите из Zinc через меню значка в трее.
+
 ## 0.3.1 — 2026-12-15
 
 - Load Windows application icons on a background thread, including sessions identified by NT device paths.

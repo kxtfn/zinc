@@ -8,18 +8,18 @@
 
 One click on an output. One middle-click in the tray to switch back.
 
-![Version](https://img.shields.io/badge/version-0.3.1-204EAD?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.4.0-204EAD?style=flat-square)
 ![Status](https://img.shields.io/badge/status-preview-D97706?style=flat-square)
 ![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011%20x64-0078D4?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-2024-B7410E?style=flat-square&logo=rust&logoColor=white)
 ![egui](https://img.shields.io/badge/UI-egui%200.38-5A6B7D?style=flat-square)
 ![No telemetry](https://img.shields.io/badge/telemetry-none-2E7D32?style=flat-square)
 
-**[Windows builds](https://github.com/kxtfn/zinc/actions/workflows/windows.yml)** &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Shortcuts](#shortcuts) &nbsp;·&nbsp; [Build](#build) &nbsp;·&nbsp; [Changelog](CHANGELOG.md) &nbsp;·&nbsp; [По-русски](docs/guide.ru.md)
+**[Download for Windows](https://github.com/kxtfn/zinc/releases/latest)** &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Shortcuts](#shortcuts) &nbsp;·&nbsp; [Build](#build) &nbsp;·&nbsp; [Changelog](CHANGELOG.md) &nbsp;·&nbsp; [По-русски](docs/guide.ru.md)
 
 <img src="docs/mixer.png" alt="Zinc mixer with grouped sessions and three output shortcuts" width="46%"> <img src="docs/equalizer.png" alt="Ten-band EQ and the Games preset" width="46%">
 
-<sub>Graphite Light · Russian interface · Sample sessions</sub>
+<sub>Graphite Light · English interface · Sample sessions</sub>
 
 </div>
 
@@ -46,10 +46,14 @@ Zinc is the audio companion to [Radon](https://github.com/kxtfn/radon) and [Irid
 
 ## Install
 
-Open a successful [Windows workflow run](https://github.com/kxtfn/zinc/actions/workflows/windows.yml) and download the **Zinc-Windows-x64** artifact while it is available. Extract the artifact and choose one package.
+[Latest release](https://github.com/kxtfn/zinc/releases/latest) · [SHA-256 checksums](https://github.com/kxtfn/zinc/releases/download/v0.4.0/SHA256SUMS.txt)
 
-- **Installer** — run `Zinc-Setup-0.3.1-x64.exe`. The current-user installation includes a Start menu shortcut, an optional desktop shortcut and an uninstaller. Exit Zinc from its tray menu before upgrading.
-- **Portable** — extract `Zinc-0.3.1-x64.zip` and keep `Zinc.portable` beside `Zinc.exe`. Settings live in the adjacent `ZincData` folder. Installed builds use `%LOCALAPPDATA%\Zinc`.
+Before upgrading, right-click the Zinc tray icon and choose **Quit Zinc** or **Выйти из Zinc**.
+
+- [**Zinc-Setup-0.4.0-x64.exe**](https://github.com/kxtfn/zinc/releases/download/v0.4.0/Zinc-Setup-0.4.0-x64.exe) installs for your account. Leave **Start Zinc in the system tray when I sign in** enabled for automatic startup. Click the tray icon or launch Zinc from Start to open the mixer.
+- [**Portable**](https://github.com/kxtfn/zinc/releases/download/v0.4.0/Zinc-0.4.0-x64.zip) — extract `Zinc-0.4.0-x64.zip` and keep `Zinc.portable` beside `Zinc.exe`. Settings live in the adjacent `ZincData` folder. Installed builds use `%LOCALAPPDATA%\Zinc`.
+
+English is the default. Choose **Settings → Language → Русский** to switch immediately. Zinc remembers your choice.
 
 The preview is unsigned. Compare the package hash from `Get-FileHash` with `SHA256SUMS.txt`. There is no background service or driver bundled with Zinc.
 
@@ -65,11 +69,11 @@ The preview is unsigned. Compare the package hash from `Get-FileHash` with `SHA2
 | Ctrl + Alt + ← / → | Adjust the foreground app when its audio session can be identified |
 | Wheel over a slider | Adjustable step, hold Shift for 1% |
 
-Swap left and middle click in Settings. Shortcut conflicts are reported there. To exit completely, choose **Выйти из Zinc**.
+Swap left and middle click in Settings. Settings lists active shortcuts. If Ctrl + Alt + M is busy, Zinc tries Ctrl + Alt + F9 for mute.
 
 ## Equalizer
 
-Choose Flat, Bass, Speech, Games, Night or Music and play a demo or the first 15 seconds of a 16-bit PCM WAV. Restart playback to hear new settings. Each output remembers its profile.
+Choose Flat, Bass, Voice, Games, Night or Music and play a demo or the first 15 seconds of a 16-bit PCM WAV. Restart playback to hear new settings. Each output remembers its profile.
 
 **System-wide EQ requires [Equalizer APO](https://sourceforge.net/projects/equalizerapo/).** Export the file, add an Include for `Zinc-EQ.txt` in the APO editor, then enable automatic export in Zinc if desired. All endpoints using the same Include share the currently exported curve. Zinc never edits your main APO configuration.
 
