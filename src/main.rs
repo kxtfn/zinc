@@ -197,8 +197,8 @@ fn main() {
         },
         viewport: egui::ViewportBuilder::default()
             .with_title("Zinc")
-            .with_inner_size([488., 466.])
-            .with_min_inner_size([404., 300.])
+            .with_inner_size([488., 387.])
+            .with_min_inner_size([404., 250.])
             .with_icon(tray::icon()),
         ..Default::default()
     };

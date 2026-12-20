@@ -123,8 +123,8 @@ pub const DARK: Tokens = Tokens {
 };
 
 pub const LIGHT: Tokens = Tokens {
-    bg: hex(0xF6F8FC),
-    panel: hex(0xEAF0F8),
+    bg: hex(0xEDF4F8),
+    panel: hex(0xF8FAFC),
     side: hex(0xE1E9F4),
     field: hex(0xFFFFFF),
     btn: hex(0xFDFEFF),
@@ -132,12 +132,12 @@ pub const LIGHT: Tokens = Tokens {
     weak: hex(0x475970),
     faint: hex(0x586A82),
     sep: hex(0xDCE4EF),
-    line: hex(0xB9C9DE),
+    line: hex(0xD6DFE7),
     ctl: hex(0x566D8A),
     hover: hex(0xE5EFFD),
     sel: hex(0xD5E6FF),
     seltext: hex(0x102647),
-    accent: hex(0x204EAD),
+    accent: hex(0x005DA8),
     amber: hex(0x7B4800),
     red: hex(0xA21D38),
     load: hex(0x006D65),
@@ -244,6 +244,7 @@ pub fn setup(ctx: &egui::Context) {
         s.scroll_animation = egui::style::ScrollAnimation::none();
         // Solid scroll bars of a fixed width: no fade-in and no widening on hover.
         s.spacing.scroll = egui::style::ScrollStyle::solid();
+        s.spacing.scroll.bar_width = 5.;
         // No rubber-band springs or coasting: a position set by the program stays exactly there.
         s.spacing.scroll.kinetic.rubber_band = false;
         s.spacing.scroll.kinetic.decay_time = 0.0;
@@ -289,7 +290,7 @@ fn visuals(v: &mut egui::Visuals, t: &Tokens, dark: bool) {
     v.selection.bg_fill = t.sel;
     v.selection.stroke = Stroke::new(1.0, t.seltext);
 
-    let r = CornerRadius::same(2);
+    let r = CornerRadius::same(5);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = t.panel;
     w.noninteractive.weak_bg_fill = t.panel;
@@ -299,7 +300,7 @@ fn visuals(v: &mut egui::Visuals, t: &Tokens, dark: bool) {
 
     w.inactive.bg_fill = t.field;
     w.inactive.weak_bg_fill = t.btn;
-    w.inactive.bg_stroke = Stroke::new(1.0, t.ctl);
+    w.inactive.bg_stroke = Stroke::new(1.0, t.line);
     w.inactive.fg_stroke = Stroke::new(1.0, t.text);
     w.inactive.corner_radius = r;
     w.inactive.expansion = 0.0;

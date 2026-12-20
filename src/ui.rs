@@ -13,6 +13,31 @@ fn tag(ui: &mut Ui, t: &str) {
             .color(theme::t(ui).accent),
     );
 }
+fn matches_query(rows: &[Row], query: &str) -> bool {
+    query.is_empty()
+        || rows
+            .iter()
+            .any(|r| r.name.to_lowercase().contains(query) || r.pid.to_string() == query)
+}
+#[test]
+fn search_matches_session_inside_group() {
+    let rows = [
+        Row {
+            name: "Browser".into(),
+            pid: 23,
+            ..Default::default()
+        },
+        Row {
+            name: "Музыка".into(),
+            pid: 712,
+            ..Default::default()
+        },
+    ];
+    for q in ["", "brow", "муз", "712"] {
+        assert!(matches_query(&rows, q));
+    }
+    assert!(!matches_query(&rows, "71"));
+}
 fn flip(v: &mut Vec<String>, k: String) {
     if v.contains(&k) {
         v.retain(|i| i != &k)
@@ -24,8 +49,8 @@ fn panel(ui: &mut Ui, f: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(theme::t(ui).panel)
         .stroke((1., theme::t(ui).line))
-        .corner_radius(2)
-        .inner_margin(8)
+        .corner_radius(7)
+        .inner_margin(6)
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             f(ui);
@@ -48,18 +73,30 @@ pub fn short_name(name: &str) -> String {
 }
 fn tab(ui: &mut Ui, sel: bool, text: &str, w: f32) -> bool {
     let t = theme::t(ui);
-    let b = Button::new(
-        RichText::new(text)
-            .font(theme::semibold(12.5))
-            .color(if sel { t.accent } else { t.text }),
-    )
-    .selected(sel);
-    let r = ui.add_sized([w, 28.], b.truncate());
+    let (r, res) = ui.allocate_exact_size(egui::vec2(w, 27.), egui::Sense::click());
+    let fill = if sel {
+        t.sel
+    } else if res.hovered() {
+        t.hover
+    } else {
+        t.panel
+    };
+    let fg = if sel { t.seltext } else { t.text };
+    let p = ui.painter();
+    p.rect_filled(r, 4., fill);
+    p.circle_stroke(
+        r.left_center() + egui::vec2(13., 0.),
+        5.,
+        (1., if sel { fg } else { t.ctl }),
+    );
     if sel {
-        ui.painter()
-            .hline(r.rect.x_range(), r.rect.bottom() - 1., (2., t.accent));
+        p.circle_filled(r.left_center() + egui::vec2(13., 0.), 3., fg);
     }
-    r.on_hover_text(text).clicked()
+    let layout = p.layout_no_wrap(text.into(), egui::FontId::proportional(13.), fg);
+    let pos = r.left_center() + egui::vec2(26., -layout.size().y * 0.5);
+    p.with_clip_rect(r.shrink(2.)).galley(pos, layout, fg);
+    res.widget_info(|| egui::WidgetInfo::selected(egui::Role::RadioButton, true, sel, text));
+    res.on_hover_text(text).clicked()
 }
 pub struct App {
     state: State,
@@ -82,6 +119,10 @@ pub struct App {
     icons: icons::Cache,
     layout: Option<(usize, usize)>,
     pin: bool,
+    query: String,
+    history: std::collections::VecDeque<f32>,
+    history_output: String,
+    sampled: Instant,
 }
 impl App {
     pub fn start(hidden: bool) -> (State, std::thread::JoinHandle<()>) {
@@ -172,6 +213,10 @@ impl App {
             icons: icons::Cache::new(cc.egui_ctx.clone()),
             layout: None,
             pin: false,
+            query: String::new(),
+            history: Default::default(),
+            history_output: String::new(),
+            sampled: Instant::now(),
         }
     }
     fn note(&mut self, s: impl Into<String>) {
@@ -203,62 +248,11 @@ impl App {
         self.note(tr!("Switching…", "Переключение…"))
     }
     fn header(&mut self, ui: &mut Ui) {
+        let t = theme::t(ui);
         ui.horizontal(|ui| {
-            let t = theme::t(ui);
-            let (r, _) = ui.allocate_exact_size(Vec2::splat(30.), egui::Sense::hover());
-            ui.painter()
-                .rect_stroke(r, 2., (1.5, t.text), egui::StrokeKind::Inside);
-            ui.painter().text(
-                r.left_top() + egui::vec2(4., 1.),
-                egui::Align2::LEFT_TOP,
-                "30",
-                theme::semibold(8.),
-                t.accent,
-            );
-            ui.painter().text(
-                r.center() + egui::vec2(0., 3.),
-                egui::Align2::CENTER_CENTER,
-                "Zn",
-                theme::semibold(16.),
-                t.text,
-            );
-            ui.label(RichText::new("Zinc").font(theme::semibold(17.)));
-            ui.colored_label(t.faint, tr!(" /  Volume mixer", " /  Микшер громкости"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let icon = self.state.lock().unwrap().has_icon;
-                if ui
-                    .button(if icon {
-                        tr!("To tray", "В трей")
-                    } else {
-                        tr!("Minimize", "Свернуть")
-                    })
-                    .clicked()
-                {
-                    if self.state.lock().unwrap().has_icon {
-                        tray::show(&self.state, false)
-                    } else {
-                        ui.ctx()
-                            .send_viewport_cmd(egui::ViewportCommand::Minimized(true))
-                    }
-                }
-                if ui
-                    .selectable_label(self.pin, tr!("On top", "Поверх"))
-                    .clicked()
-                {
-                    self.pin = !self.pin;
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.pin {
-                            egui::WindowLevel::AlwaysOnTop
-                        } else {
-                            egui::WindowLevel::Normal
-                        }))
-                }
-            });
-        });
-        ui.add_space(5.);
-        let w = (ui.available_width() - 3. * ui.spacing().item_spacing.x) / 4.;
-        ui.horizontal(|ui| {
-            for (i, n) in [
+            ui.spacing_mut().item_spacing.x = 10.;
+            ui.spacing_mut().button_padding = egui::vec2(4., 2.);
+            for (i, label) in [
                 tr!("Mixer", "Микшер"),
                 tr!("Outputs", "Выходы"),
                 tr!("Equalizer", "Эквалайзер"),
@@ -267,10 +261,69 @@ impl App {
             .iter()
             .enumerate()
             {
-                if tab(ui, self.page == i, n, w) {
-                    self.page = i
+                let current = self.page == i;
+                let b = ui.add(
+                    Button::new(RichText::new(*label).size(13.).color(if current {
+                        t.text
+                    } else {
+                        t.weak
+                    }))
+                    .frame(false)
+                    .min_size(egui::vec2(58., 27.)),
+                );
+                if current {
+                    let p = b.rect.center_bottom() - egui::vec2(0., 2.);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_center_size(p, egui::vec2(18., 3.)),
+                        2.,
+                        t.accent,
+                    );
+                }
+                if b.clicked() {
+                    self.page = i;
                 }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 6.;
+                ui.spacing_mut().button_padding.x = 6.;
+                let icon = self.state.lock().unwrap().has_icon;
+                if ui
+                    .add(
+                        Button::new(RichText::new("\u{e896}").font(symbol(14.)))
+                            .min_size(egui::vec2(26., 24.)),
+                    )
+                    .on_hover_text(if icon {
+                        tr!("To tray", "В трей")
+                    } else {
+                        tr!("Minimize", "Свернуть")
+                    })
+                    .clicked()
+                {
+                    if icon {
+                        tray::show(&self.state, false)
+                    } else {
+                        ui.ctx()
+                            .send_viewport_cmd(egui::ViewportCommand::Minimized(true))
+                    }
+                }
+                if ui
+                    .add(
+                        Button::new(RichText::new("\u{e718}").font(symbol(14.)))
+                            .min_size(egui::vec2(26., 24.))
+                            .selected(self.pin),
+                    )
+                    .on_hover_text(tr!("Always on top", "Поверх окон"))
+                    .clicked()
+                {
+                    self.pin = !self.pin;
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::WindowLevel(if self.pin {
+                            egui::WindowLevel::AlwaysOnTop
+                        } else {
+                            egui::WindowLevel::Normal
+                        }));
+                }
+            });
         });
         if !self.snap.error.is_empty() {
             ui.colored_label(theme::t(ui).amber, &self.snap.error);
@@ -278,7 +331,94 @@ impl App {
         if self.until > Instant::now() && self.page != 0 {
             ui.label(RichText::new(&self.status).strong());
         }
-        ui.add_space(4.);
+    }
+
+    fn overview(&mut self, ui: &mut Ui, snap: &Snapshot) {
+        let now = Instant::now();
+        let peak = snap.master.as_ref().map(|m| m.peak.clamp(0., 1.));
+        if self.history_output != snap.output
+            || now.duration_since(self.sampled) > Duration::from_secs(1)
+        {
+            self.history.clear();
+            self.history_output.clone_from(&snap.output);
+        }
+        if self.history.is_empty() || now.duration_since(self.sampled) >= Duration::from_millis(100)
+        {
+            self.sampled = now;
+            if self.history.len() >= 80 {
+                self.history.pop_front();
+            }
+            self.history.push_back(peak.unwrap_or_default());
+        }
+        let t = theme::t(ui);
+        let (r, response) =
+            ui.allocate_exact_size(egui::vec2(ui.available_width(), 54.), egui::Sense::hover());
+        response.on_hover_text(tr!(
+            "Output peak over 8 seconds · active and muted audio sessions",
+            "Пик выхода за 8 секунд · активные и заглушённые аудиосессии"
+        ));
+        let p = ui.painter();
+        p.rect_filled(r, 7., t.panel);
+        p.rect_stroke(r, 7., (1., t.line), egui::StrokeKind::Inside);
+        let a = r.left() + r.width() * 0.46;
+        let b = r.left() + r.width() * 0.73;
+        for x in [a, b] {
+            p.vline(x, r.y_range(), (1., t.line));
+        }
+        let colors = if self.settings.dark {
+            [0x58c9ff, 0xb7a6ff, 0xff88b3]
+        } else {
+            [0x008ec4, 0x7355df, 0xdc3970]
+        };
+        let active = snap.rows.iter().filter(|s| s.active).count();
+        let muted = snap.rows.iter().filter(|s| s.mute).count();
+        for (i, (x, label, value)) in [
+            (
+                r.left(),
+                tr!("Peak", "Пик сигнала"),
+                peak.map_or_else(|| "—".into(), |v| format!("{:.0}%", 100. * v)),
+            ),
+            (
+                a,
+                tr!("Active", "Активны"),
+                format!("{active} / {}", snap.rows.len()),
+            ),
+            (b, tr!("Muted", "Без звука"), muted.to_string()),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let c = colors[i];
+            let color = egui::Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8);
+            p.circle_filled(egui::pos2(x + 12., r.top() + 14.), 3., color);
+            p.text(
+                egui::pos2(x + 20., r.top() + 14.),
+                egui::Align2::LEFT_CENTER,
+                label,
+                egui::FontId::proportional(12.),
+                t.weak,
+            );
+            p.text(
+                egui::pos2(x + 9., r.top() + 35.),
+                egui::Align2::LEFT_CENTER,
+                value,
+                egui::FontId::proportional(20.),
+                t.text,
+            );
+            if i == 0 {
+                let w = a - x - 75.;
+                let mut points = Vec::with_capacity(self.history.len());
+                for (j, v) in self.history.iter().rev().enumerate().rev() {
+                    points.push(egui::pos2(
+                        a - 10. - j as f32 * w / 79.,
+                        r.bottom() - 9. - 23. * v.sqrt(),
+                    ));
+                }
+                if points.len() > 1 {
+                    p.add(egui::Shape::line(points, (1.5, color)));
+                }
+            }
+        }
     }
     fn level(&mut self, ui: &mut Ui, key: &str, name: &str, rows: &[Row], group: bool) {
         if rows.is_empty() {
@@ -293,8 +433,8 @@ impl App {
                 let t = theme::t(ui);
                 ui.spacing_mut().item_spacing.x = 6.;
                 ui.spacing_mut().button_padding = egui::vec2(4., 2.);
-                ui.set_min_height(28.);
-                let (r, _) = ui.allocate_exact_size(Vec2::splat(22.), egui::Sense::hover());
+                ui.set_min_height(24.);
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(18.), egui::Sense::hover());
                 let glyph = if key == "master" {
                     "\u{e767}"
                 } else if group {
@@ -314,7 +454,7 @@ impl App {
                         r.center(),
                         egui::Align2::CENTER_CENTER,
                         glyph,
-                        symbol(18.),
+                        symbol(16.),
                         t.accent,
                     );
                 }
@@ -344,8 +484,8 @@ impl App {
                         ui.add(
                             egui::Label::new(
                                 RichText::new(display)
-                                    .color(if mute { t.weak } else { t.text })
-                                    .font(theme::semibold(12.5)),
+                                    .color(if mute { t.faint } else { t.text })
+                                    .size(12.5),
                             )
                             .truncate(),
                         )
@@ -353,13 +493,21 @@ impl App {
                     },
                 );
                 ui.spacing_mut().slider_width =
-                    (ui.available_width() - if group { 110. } else { 79. }).max(48.);
-                let resp = ui.add(
-                    Slider::new(&mut value, 0..=100)
-                        .show_value(false)
-                        .trailing_fill(true)
-                        .text(""),
-                );
+                    (ui.available_width() - if group { 95. } else { 68. }).max(48.);
+                let resp = ui
+                    .scope(|ui| {
+                        let v = ui.visuals_mut();
+                        v.selection.bg_fill = if mute { t.faint } else { t.accent };
+                        v.widgets.inactive.bg_stroke = egui::Stroke::new(1., t.ctl);
+                        v.widgets.inactive.corner_radius = egui::CornerRadius::same(9);
+                        ui.add(
+                            Slider::new(&mut value, 0..=100)
+                                .show_value(false)
+                                .trailing_fill(true)
+                                .text(""),
+                        )
+                    })
+                    .inner;
                 let wheel = if resp.hovered() {
                     ui.input_mut(|i| {
                         let delta = i
@@ -452,6 +600,8 @@ impl App {
                     )
                 }
                 if group {
+                    ui.visuals_mut().widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                    ui.visuals_mut().widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
                     ui.menu_button("•••", |ui| {
                         if ui
                             .button(if self.settings.pinned.contains(&key.to_string()) {
@@ -499,10 +649,10 @@ impl App {
         }
         self.layout = Some(key);
         let target = match self.page {
-            0 => 270. + count.clamp(1, 11) as f32 * 34.,
-            1 => 320. + count as f32 * 34.,
-            2 => 670.,
-            _ => 585.,
+            0 => 225. + count.clamp(1, 14) as f32 * 27.,
+            1 => 232. + count as f32 * 31.,
+            2 => 565.,
+            _ => 498.,
         };
         let size = ui
             .ctx()
@@ -511,7 +661,7 @@ impl App {
             let cap = ui
                 .ctx()
                 .input(|i| i.viewport().monitor_size.map_or(780., |m| m.y * 0.86));
-            let height = target.min(cap).max(300.);
+            let height = target.min(cap).max(250.);
             if (size.y - height).abs() > 1. {
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
@@ -522,133 +672,170 @@ impl App {
     }
     fn mixer(&mut self, ui: &mut Ui) {
         let snap = self.snap.clone();
-        panel(ui, |ui| {
-            ui.horizontal(|ui| {
-                tag(ui, tr!("OUTPUT", "ВЫХОД"));
-                if ui
-                    .small_button(tr!("⇄  Previous", "⇄  Предыдущий"))
-                    .clicked()
-                {
-                    self.state.lock().unwrap().toggle()
-                }
-                if snap.devices.len() > 3 && ui.small_button(tr!("All", "Все")).clicked() {
-                    self.page = 1
-                }
-            });
-            let mut dev = snap.devices.clone();
-            dev.sort_by_key(|d| (!self.settings.favorites.contains(&d.id), d.name.clone()));
-            if dev
-                .iter()
-                .position(|d| d.id == snap.output)
-                .is_some_and(|i| i >= 3)
-            {
-                let i = dev.iter().position(|d| d.id == snap.output).unwrap();
-                dev.swap(2, i)
-            }
-            let n = dev.len().clamp(1, 3);
-            let w =
-                (ui.available_width() - (n - 1) as f32 * ui.spacing().item_spacing.x) / n as f32;
-            ui.horizontal(|ui| {
-                for d in dev.iter().take(3) {
-                    let short = short_name(&d.name);
-                    let t = theme::t(ui);
-                    let active = d.id == snap.output;
-                    let b = Button::new(
-                        RichText::new(short)
-                            .font(theme::semibold(12.5))
-                            .color(if active { t.seltext } else { t.text }),
-                    )
-                    .selected(active)
-                    .stroke((1., if active { t.accent } else { t.ctl }))
-                    .truncate();
-                    if ui.add_sized([w, 28.], b).on_hover_text(&d.name).clicked() {
-                        self.switch(d.id.clone(), false)
-                    }
-                }
-            });
-            if let Some(row) = &snap.master {
-                self.level(ui, "master", &row.name, std::slice::from_ref(row), false)
-            }
-        });
-        ui.add_space(6.);
-        ui.horizontal(|ui| {
-            tag(ui, tr!("APPLICATIONS", "ПРИЛОЖЕНИЯ"));
-            for (i, t) in [
-                tr!("All", "Все"),
-                tr!("Active", "Активны"),
-                tr!("Hidden", "Скрытые"),
-            ]
+        self.overview(ui, &snap);
+        ui.spacing_mut().item_spacing.y = 2.;
+        let mut dev = snap.devices.clone();
+        dev.sort_by_key(|d| (!self.settings.favorites.contains(&d.id), d.name.clone()));
+        if dev
             .iter()
-            .enumerate()
-            {
-                ui.selectable_value(&mut self.filter, i, *t);
-            }
-        });
-        let mut groups: BTreeMap<String, Vec<Row>> = BTreeMap::new();
-        for r in snap.rows {
-            groups.entry(r.key.clone()).or_default().push(r);
+            .position(|d| d.id == snap.output)
+            .is_some_and(|i| i >= 3)
+        {
+            let i = dev.iter().position(|d| d.id == snap.output).unwrap();
+            dev.swap(2, i)
         }
-        let mut groups = groups
-            .into_iter()
-            .filter(|(k, rs)| {
-                self.settings.hidden.contains(k) == (self.filter == 2)
-                    && (self.filter != 1 || rs.iter().any(|r| r.active))
-            })
-            .collect::<Vec<_>>();
-        groups.sort_by_key(|(k, r)| (!self.settings.pinned.contains(k), r[0].name.to_lowercase()));
-        let count = groups
-            .iter()
-            .map(|(key, rs)| {
-                1 + if self.open.contains(key) && rs.len() > 1 {
-                    rs.len()
-                } else {
-                    0
+        let n = dev.len().clamp(1, 3);
+        let w =
+            (ui.available_width() - 33. - (n - 1) as f32 * ui.spacing().item_spacing.x) / n as f32;
+        ui.horizontal(|ui| {
+            for d in dev.iter().take(3) {
+                let short = short_name(&d.name);
+                let t = theme::t(ui);
+                let active = d.id == snap.output;
+                let b = Button::new(
+                    RichText::new(short)
+                        .font(theme::semibold(12.5))
+                        .color(if active { t.seltext } else { t.text }),
+                )
+                .selected(active)
+                .stroke((1., if active { t.accent } else { t.line }))
+                .truncate();
+                if ui.add_sized([w, 25.], b).on_hover_text(&d.name).clicked() {
+                    self.switch(d.id.clone(), false)
                 }
-            })
-            .sum::<usize>();
-        self.fit(ui, count);
-        egui::ScrollArea::vertical()
-            .id_salt("sessions")
-            .auto_shrink([false, false])
+            }
+            if ui
+                .add_sized(
+                    [26., 25.],
+                    Button::new(RichText::new("\u{e8ab}").font(symbol(14.))),
+                )
+                .on_hover_text(tr!("Previous output", "Предыдущий выход"))
+                .clicked()
+            {
+                self.state.lock().unwrap().toggle()
+            }
+        });
+        if let Some(row) = &snap.master {
+            self.level(ui, "master", &row.name, std::slice::from_ref(row), false)
+        }
+        ui.add_space(3.);
+        let t = theme::t(ui);
+        egui::Frame::new()
+            .fill(t.panel)
+            .stroke((1., t.line))
+            .corner_radius(7)
+            .inner_margin(5)
             .show(ui, |ui| {
-                if groups.is_empty() {
-                    ui.label(tr!(
-                        "No matching sessions on this output",
-                        "Нет подходящих сессий на этом выходе"
-                    ));
-                }
-                for (k, rows) in groups {
-                    ui.painter().hline(
-                        ui.available_rect_before_wrap().x_range(),
-                        ui.cursor().top(),
-                        (1., theme::t(ui).sep),
-                    );
-                    ui.add_space(2.);
-                    let label = if k == rows[0].id && rows[0].pid > 0 {
-                        format!("{}  ·  PID {}", rows[0].name, rows[0].pid)
-                    } else {
-                        rows[0].name.clone()
-                    };
-                    self.level(ui, &k, &label, &rows, true);
-                    if rows.len() > 1 && self.open.contains(&k) {
-                        ui.indent(&k, |ui| {
-                            for (i, r) in rows.iter().enumerate() {
-                                self.level(
-                                    ui,
-                                    &r.id,
-                                    &tr_fmt!(
-                                        "Session {}   ·   PID {}",
-                                        "Сессия {}   ·   PID {}",
-                                        i + 1,
-                                        r.pid
-                                    ),
-                                    std::slice::from_ref(r),
-                                    false,
-                                )
-                            }
-                        });
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.;
+                    ui.spacing_mut().button_padding = egui::vec2(5., 1.);
+                    ui.label(RichText::new(tr!("Apps", "Приложения")).font(theme::semibold(13.)));
+                    ui.add_space(4.);
+
+                    for (i, t) in [
+                        tr!("All", "Все"),
+                        tr!("Active", "Активны"),
+                        tr!("Hidden", "Скрытые"),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        ui.selectable_value(&mut self.filter, i, *t);
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !self.query.is_empty() && ui.small_button("×").clicked() {
+                            self.query.clear();
+                        }
+                        let w = ui.available_width().clamp(64., 165.);
+                        let field = ui.add(
+                            egui::TextEdit::singleline(&mut self.query)
+                                .desired_width(w - 10.)
+                                .hint_text(tr!("Search apps", "Поиск")),
+                        );
+                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
+                            field.request_focus();
+                        }
+                        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            self.query.clear();
+                        }
+                    });
+                });
+                let query = self.query.trim().to_lowercase();
+                ui.separator();
+                let mut groups: BTreeMap<String, Vec<Row>> = BTreeMap::new();
+                for r in snap.rows {
+                    groups.entry(r.key.clone()).or_default().push(r);
                 }
+                let mut groups = groups
+                    .into_iter()
+                    .filter(|(k, rs)| {
+                        matches_query(rs, &query)
+                            && self.settings.hidden.contains(k) == (self.filter == 2)
+                            && (self.filter != 1 || rs.iter().any(|r| r.active))
+                    })
+                    .collect::<Vec<_>>();
+                groups.sort_by_key(|(k, r)| {
+                    (!self.settings.pinned.contains(k), r[0].name.to_lowercase())
+                });
+                let count = groups
+                    .iter()
+                    .map(|(key, rs)| {
+                        1 + if self.open.contains(key) && rs.len() > 1 {
+                            rs.len()
+                        } else {
+                            0
+                        }
+                    })
+                    .sum::<usize>();
+                if query.is_empty() {
+                    self.fit(ui, count);
+                }
+                egui::ScrollArea::vertical()
+                    .id_salt("sessions")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        if groups.is_empty() {
+                            ui.label(tr!(
+                                "No matching sessions on this output",
+                                "Нет подходящих сессий на этом выходе"
+                            ));
+                        }
+                        for (k, rows) in groups {
+                            let row_rect = egui::Rect::from_min_size(
+                                ui.cursor().min,
+                                egui::vec2(ui.available_width(), 25.),
+                            );
+                            if ui.rect_contains_pointer(row_rect) {
+                                ui.painter().rect_filled(row_rect, 4., t.hover);
+                            }
+                            ui.add_space(1.);
+                            let label = if k == rows[0].id && rows[0].pid > 0 {
+                                format!("{}  ·  PID {}", rows[0].name, rows[0].pid)
+                            } else {
+                                rows[0].name.clone()
+                            };
+                            self.level(ui, &k, &label, &rows, true);
+                            if rows.len() > 1 && self.open.contains(&k) {
+                                ui.indent(&k, |ui| {
+                                    for (i, r) in rows.iter().enumerate() {
+                                        self.level(
+                                            ui,
+                                            &r.id,
+                                            &tr_fmt!(
+                                                "Session {}   ·   PID {}",
+                                                "Сессия {}   ·   PID {}",
+                                                i + 1,
+                                                r.pid
+                                            ),
+                                            std::slice::from_ref(r),
+                                            false,
+                                        )
+                                    }
+                                });
+                            }
+                        }
+                    });
             });
     }
     fn devices(&mut self, ui: &mut Ui) {
@@ -656,7 +843,14 @@ impl App {
         for d in self.snap.devices.clone() {
             ui.horizontal(|ui| {
                 if ui
-                    .selectable_label(self.settings.favorites.contains(&d.id), "★")
+                    .selectable_label(
+                        self.settings.favorites.contains(&d.id),
+                        if self.settings.favorites.contains(&d.id) {
+                            "★"
+                        } else {
+                            "☆"
+                        },
+                    )
                     .on_hover_text(tr!("Favorite", "Избранное"))
                     .clicked()
                 {
@@ -1149,6 +1343,17 @@ impl eframe::App for App {
         self.events(ctx);
         if std::env::var_os("ZINC_UI_TEST").is_some() {
             if std::env::var("ZINC_UI_TEST").as_deref() == Ok("docs") {
+                if self.history.is_empty() {
+                    self.history_output = "Headphones".into();
+                    self.history.extend((0..80).map(|k| {
+                        let v = k as f32;
+                        (v * 0.32).sin().powi(4) * (0.5 + 0.4 * (v * 0.19).cos()) + 0.01
+                    }));
+                }
+                if std::env::var_os("ZINC_NARROW_TEST").is_some() && ctx.cumulative_frame_nr() == 4
+                {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(404., 387.)));
+                }
                 let dev = |id: &str| audio::Device {
                     id: id.into(),
                     name: id.into(),
@@ -1170,7 +1375,7 @@ impl eframe::App for App {
                         ("Discord", 80, 0.43),
                         ("Discord", 40, 0.),
                         ("Steam", 32, 0.04),
-                        ("Telegram", 62, 0.04),
+                        ("Explorer", 62, 0.04),
                         ("System", 16, 0.),
                         ("Zinc", 72, 0.24),
                     ]
@@ -1189,9 +1394,16 @@ impl eframe::App for App {
                                 .rows
                                 .iter()
                                 .find(|r| r.name.eq_ignore_ascii_case(name))
-                                .map_or_else(|| name.into(), |r| r.key.clone()),
+                                .map_or_else(
+                                    || {
+                                        std::env::var(format!("ZINC_DEMO_ICON_{name}"))
+                                            .unwrap_or_else(|_| name.into())
+                                    },
+                                    |r| r.key.clone(),
+                                ),
                         },
                         id: i.to_string(),
+                        mute: name == "Steam",
                         level,
                         peak,
                         active: peak > 0.,
@@ -1274,12 +1486,12 @@ impl eframe::App for App {
         ui.painter().rect_filled(ui.max_rect(), 0., t.bg);
         egui::Frame::new()
             .fill(t.bg)
-            .inner_margin(10)
+            .inner_margin(7)
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 let mut bar = ui.max_rect();
-                bar.set_top(bar.bottom() - 22.);
-                ui.painter().rect_filled(bar, 0., t.panel);
+                bar.set_top(bar.bottom() - 18.);
+
                 ui.painter().hline(bar.x_range(), bar.top(), (1., t.line));
                 ui.painter().text(
                     bar.left_center() + egui::vec2(6., 0.),
@@ -1308,8 +1520,8 @@ impl eframe::App for App {
                     egui::FontId::monospace(11.5),
                     t.weak,
                 );
-                ui.set_max_height(ui.available_height() - 27.);
-                ui.spacing_mut().item_spacing = Vec2::new(5., 4.);
+                ui.set_max_height(ui.available_height() - 20.);
+                ui.spacing_mut().item_spacing = Vec2::new(5., 3.);
                 ui.spacing_mut().button_padding = Vec2::new(7., 3.);
                 self.header(ui);
                 if self.page != 0 {

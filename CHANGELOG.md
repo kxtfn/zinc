@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0 — 2026-12-20
+
+- Fit more applications in the mixer with a single navigation bar, compact controls and denser rows.
+- See an eight-second output peak graph alongside active and muted session counts.
+- Press Ctrl + F to find an application by name or PID. Press Esc in the search field to clear it.
+- Switch playback and recording devices from a compact list. The mixer still offers one-click output switching.
+
 ## 0.4.0 — 2026-12-16
 
 - Start Zinc in the system tray at Windows sign-in. Setup enables this by default. Click the tray icon to open the mixer.
