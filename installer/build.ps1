@@ -32,7 +32,10 @@ try {
         $argsList = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',"/DIR=""$dest""","/LOG=""$dest.log""")
         $p = Start-Process -FilePath "$test\Zinc-Setup-$version-x64.exe" -WindowStyle Hidden -ArgumentList $argsList -Wait -PassThru
         if ($p.ExitCode -or (Get-FileHash "$dest\Zinc.exe").Hash -ne (Get-FileHash $exe).Hash) {throw 'Setup smoke test failed'}
-        Write-Output 'Installed executable matches the release build.'
+        if (Test-Path -LiteralPath "$dest\apo-selected.txt") {throw 'APO must be opt-in'}
+        $p = Start-Process -FilePath "$test\Zinc-Setup-$version-x64.exe" -WindowStyle Hidden -ArgumentList ($argsList + '/TASKS=equalizerapo') -Wait -PassThru
+        if ($p.ExitCode -or !(Test-Path -LiteralPath "$dest\apo-selected.txt")) {throw 'APO task selection failed'}
+        Write-Output 'Installed EXE matches. APO is unchecked by default and selectable in the test wizard.'
     } else {
         New-Item -ItemType Directory -Force dist | Out-Null
         Copy-Item -LiteralPath "$stage\Zinc-Setup-$version-x64.exe" -Destination dist -Force

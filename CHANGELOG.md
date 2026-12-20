@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.4 — 2026-12-20
+
+- Optionally install Equalizer APO from the Zinc setup wizard on Windows x64. The option is off by default and skipped for silent installs.
+- Setup downloads the official 1.4.2 x64 installer and checks its SHA-256 before requesting administrator approval. Cancelling APO setup leaves Zinc installed.
+- Select your playback device in the APO wizard. Export the profile in Zinc, enable automatic updates and add the exported file as an Include in Equalizer APO.
+
 ## 0.5.3 — 2026-12-20
 
 - Scroll over the Zinc tray icon to adjust output volume without opening the mixer. Hold Shift for 1% steps.
