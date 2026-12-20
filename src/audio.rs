@@ -365,6 +365,16 @@ impl Engine {
         }
     }
 }
+pub fn default_output() -> Result<String> {
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        let result =
+            CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                .and_then(|e| current(&e, eRender, eMultimedia));
+        CoUninitialize();
+        result
+    }
+}
 pub fn probe() -> Result<()> {
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()? };
     let r = (|| {
@@ -396,7 +406,9 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
     let mut refresh = Instant::now();
     let mut pending = None;
     let mut exported = None;
-    let mut scheduled: Option<(crate::eq::Profile, Instant)> = None;
+    let mut retries = 0;
+    type PendingProfile = (crate::eq::Profile, String, Option<std::path::PathBuf>);
+    let mut scheduled: Option<(PendingProfile, Instant)> = None;
     loop {
         let (visible, comm) = {
             let s = shared.lock().unwrap();
@@ -528,9 +540,11 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
                     .get(&s.snap.output)
                     .cloned()
                     .unwrap_or_default();
+                let p = (p, s.snap.output.clone(), s.settings.apo_dir.clone());
                 if exported.as_ref() == Some(&p) {
                     scheduled = None
                 } else if scheduled.as_ref().is_none_or(|(prev, _)| *prev != p) {
+                    retries = 0;
                     scheduled = Some((p, Instant::now()))
                 }
             } else {
@@ -553,18 +567,27 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
             .is_some_and(|(_, time)| time.elapsed() > Duration::from_millis(240))
         {
             let (p, _) = scheduled.take().unwrap();
-            if p.export().is_err() {
-                let mut s = shared.lock().unwrap();
-                s.events.push(Event::Message(
-                    tr!(
-                        "Could not update Zinc-EQ.txt",
-                        "Не удалось обновить Zinc-EQ.txt"
-                    )
-                    .into(),
-                ));
-                s.ctx.request_repaint();
+            let result = match &p.2 {
+                Some(root) => crate::apo::sync(root, &p.1, &p.0),
+                None => p.0.export().map(|_| ()),
+            };
+            if result.is_err() && retries < 2 {
+                retries += 1;
+                scheduled = Some((p, Instant::now() + Duration::from_secs(1)));
+            } else {
+                if result.is_err() {
+                    let mut s = shared.lock().unwrap();
+                    s.events.push(Event::Message(
+                        tr!(
+                            "Could not update Zinc-EQ.txt",
+                            "Не удалось обновить Zinc-EQ.txt"
+                        )
+                        .into(),
+                    ));
+                    s.ctx.request_repaint();
+                }
+                exported = Some(p);
             }
-            exported = Some(p);
         }
         match rx.recv_timeout(Duration::from_millis(if visible {
             45

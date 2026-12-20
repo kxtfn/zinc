@@ -35,7 +35,22 @@ try {
         if (Test-Path -LiteralPath "$dest\apo-selected.txt") {throw 'APO must be opt-in'}
         $p = Start-Process -FilePath "$test\Zinc-Setup-$version-x64.exe" -WindowStyle Hidden -ArgumentList ($argsList + '/TASKS=equalizerapo') -Wait -PassThru
         if ($p.ExitCode -or !(Test-Path -LiteralPath "$dest\apo-selected.txt")) {throw 'APO task selection failed'}
-        Write-Output 'Installed EXE matches. APO is unchecked by default and selectable in the test wizard.'
+        # Run the real linking commands against an isolated mock APO folder and portable settings.
+        New-Item -ItemType File -Path "$dest\Zinc.portable" | Out-Null
+        $mock = New-Item -ItemType Directory -Path "$dest\Mock APO"
+        Set-Content "$mock\config.txt" 'Preamp: -1 dB' -Encoding ascii
+        $before = (Get-FileHash "$mock\config.txt").Hash
+        foreach ($mode in @('--link-apo','--link-apo','--unlink-apo')) {
+            $p = Start-Process -FilePath "$dest\Zinc.exe" -WindowStyle Hidden -ArgumentList @($mode,('"' + $mock.FullName + '"')) -Wait -PassThru
+            if ($p.ExitCode) {throw "EQ test failed $mode"}
+            if ($mode -eq '--link-apo') {
+                $includes = @(Select-String -Path "$mock\config.txt" -SimpleMatch 'Include: Zinc-EQ.txt')
+                $settings = Get-Content "$dest\ZincData\settings.json" -Raw | ConvertFrom-Json
+                if (!$settings.auto_eq -or $includes.Count -ne 1 -or !(Test-Path "$mock\Zinc-EQ.txt")) {throw 'Profile link failed'}
+            }
+        }
+        if ((Get-FileHash "$mock\config.txt").Hash -ne $before) {throw 'Unlink modified unrelated APO settings'}
+        Write-Output 'Verified installer, opt-in APO task, profile linking, repeated setup and unlink.'
     } else {
         New-Item -ItemType Directory -Force dist | Out-Null
         Copy-Item -LiteralPath "$stage\Zinc-Setup-$version-x64.exe" -Destination dist -Force

@@ -1066,6 +1066,10 @@ impl App {
             self.changed();
             self.state.lock().unwrap().send(Command::Refresh)
         }
+        if self.settings.apo_dir.is_some() {
+            ui.weak(tr!("Zinc profile linked. Enable this output in Equalizer APO Device Selector. Changes are saved for this output.","Профиль Zinc подключён. Выход должен быть включён в Device Selector Equalizer APO. Изменения сохраняются для этого выхода."));
+            return;
+        }
         if ui
             .button(tr!("Export for Equalizer APO", "Экспорт для Equalizer APO"))
             .clicked()

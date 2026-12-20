@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.5 — 2026-12-20
+
+- Connect Zinc automatically when installing Equalizer APO or opt in to connect an existing installation. Confirm playback devices in Device Selector if prompted.
+- Back up config.txt, add one managed Include and sync the active output profile without manual export.
+- Remove the managed block on uninstall while keeping other filters and Equalizer APO.
+
 ## 0.5.4 — 2026-12-20
 
 - Optionally install Equalizer APO from the Zinc setup wizard on Windows x64. The option is off by default and skipped for silent installs.

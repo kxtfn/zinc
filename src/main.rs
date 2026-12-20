@@ -16,6 +16,7 @@ macro_rules! tr_fmt {
         if crate::RUSSIAN.load(std::sync::atomic::Ordering::Relaxed) { format!($ru $(,$arg)*) } else { format!($en $(,$arg)*) }
     };
 }
+mod apo;
 mod audio;
 mod cli;
 mod eq;
@@ -51,6 +52,7 @@ struct Settings {
     russian: bool,
     comm: bool,
     auto_eq: bool,
+    apo_dir: Option<PathBuf>,
     swap: bool,
     disable_tray_wheel: bool,
     dark: bool,
@@ -165,6 +167,15 @@ impl Shared {
 type State = Arc<Mutex<Shared>>;
 fn main() {
     let arg = std::env::args().nth(1).unwrap_or_default();
+    if matches!(
+        arg.as_str(),
+        "--link-apo" | "--link-new-apo" | "--unlink-apo"
+    ) {
+        if apo::configure(&arg).is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     if arg == "--probe" || arg == "--mix" || arg == "--list" {
         unsafe {
             let _ = AttachConsole(u32::MAX);

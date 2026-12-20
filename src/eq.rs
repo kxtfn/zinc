@@ -37,10 +37,7 @@ impl Profile {
             0.0 - self.bands.iter().map(|b| b.clamp(0., 12.)).sum::<f32>()
         }
     }
-    pub fn export(&self) -> std::io::Result<PathBuf> {
-        let root = dir();
-        std::fs::create_dir_all(&root)?;
-        let path = root.join("Zinc-EQ.txt");
+    pub fn filters(&self) -> String {
         let mut txt = format!("# Zinc EQ\r\nPreamp: {:.1} dB\r\n", self.pre());
         for (i, hz) in FREQ.iter().enumerate() {
             txt.push_str(&format!(
@@ -50,6 +47,13 @@ impl Profile {
                 self.bands[i].clamp(-12., 12.)
             ))
         }
+        txt
+    }
+    pub fn export(&self) -> std::io::Result<PathBuf> {
+        let root = dir();
+        std::fs::create_dir_all(&root)?;
+        let path = root.join("Zinc-EQ.txt");
+        let txt = self.filters();
         let tmp = root.join("Zinc-EQ.tmp");
         std::fs::write(&tmp, txt)?;
         std::fs::rename(tmp, &path)?;

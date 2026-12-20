@@ -61,15 +61,22 @@ uk.ApoDevice=У майстрі Equalizer APO виберіть динаміки �
 en.ApoFailed=Zinc is installed. Equalizer APO setup did not finish. You can try again or download it from https://sourceforge.net/projects/equalizerapo/
 ru.ApoFailed=Zinc установлен. Установку Equalizer APO завершить не удалось. Повторите попытку или скачайте компонент с https://sourceforge.net/projects/equalizerapo/
 uk.ApoFailed=Zinc встановлено. Встановлення Equalizer APO не завершено. Повторіть спробу або завантажте компонент із https://sourceforge.net/projects/equalizerapo/
-en.ApoLink=To connect Zinc, open Equalizer in Zinc, export the profile and enable automatic updates. In the Equalizer APO Configuration Editor add an Include for the copied Zinc-EQ.txt path. Save the configuration.
-ru.ApoLink=Для подключения профилей откройте «Эквалайзер» в Zinc, экспортируйте профиль и включите автообновление. В Configuration Editor программы Equalizer APO добавьте Include со скопированным путём к Zinc-EQ.txt и сохраните конфигурацию.
-uk.ApoLink=Для підключення профілів відкрийте еквалайзер у Zinc, експортуйте профіль та ввімкніть автооновлення. У Configuration Editor програми Equalizer APO додайте Include зі скопійованим шляхом до Zinc-EQ.txt і збережіть конфігурацію.
+en.ApoConnect=Connect the Zinc profile to the installed Equalizer APO
+ru.ApoConnect=Подключить профиль Zinc к установленному Equalizer APO
+uk.ApoConnect=Підключити профіль Zinc до встановленого Equalizer APO
+en.ApoLinkError=Zinc could not link the EQ profile. Check write access to the APO config folder and existing Zinc-EQ.txt includes. See the Zinc guide.
+ru.ApoLinkError=Не удалось подключить профиль Zinc. Проверьте права на папку config и существующие подключения Zinc-EQ.txt. Подробности в руководстве Zinc.
+uk.ApoLinkError=Не вдалося підключити профіль Zinc. Перевірте права на папку config і наявні підключення Zinc-EQ.txt. Докладніше в посібнику Zinc.
 
 [Tasks]
 Name: "startup"; Description: "{cm:StartInTray}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 Name: "equalizerapo"; Description: "{cm:ApoTask}"; GroupDescription: "{cm:ApoGroup}"; Flags: unchecked checkedonce; Check: CanOfferAPO
+
+#ifndef SmokeTest
+Name: "linkapo"; Description: "{cm:ApoConnect}"; Flags: unchecked checkedonce; Check: CanLinkAPO
+#endif
 
 [Files]
 Source: "{#ExeFile}"; DestDir: "{app}"; DestName: "Zinc.exe"; Flags: ignoreversion
@@ -83,6 +90,9 @@ Type: files; Name: "{userstartup}\Zinc.lnk"; Tasks: not startup
 Name: "{userstartup}\Zinc"; Filename: "{app}\Zinc.exe"; Parameters: "--tray"; Tasks: startup
 Name: "{autoprograms}\Zinc"; Filename: "{app}\Zinc.exe"
 Name: "{autodesktop}\Zinc"; Filename: "{app}\Zinc.exe"; Tasks: desktopicon
+
+[UninstallRun]
+Filename: "{app}\Zinc.exe"; Parameters: "--unlink-apo"; RunOnceId: "ZincUnlinkAPO"; Flags: runhidden waituntilterminated skipifdoesntexist
 
 [Run]
 Filename: "{app}\Zinc.exe"; Parameters: "--tray"; Description: "{cm:LaunchProgram,Zinc}"; Flags: nowait postinstall skipifsilent
@@ -128,6 +138,25 @@ begin
   Result := (not WizardSilent) and IsX64 and (not ApoInstalled);
 end;
 
+function CanLinkAPO: Boolean;
+begin
+  Result := (not WizardSilent) and ApoInstalled;
+end;
+
+procedure LinkAPO(Fresh: Boolean);
+var
+  Folder, Mode: String;
+  Code: Integer;
+begin
+  if not RegQueryStringValue(HKLM64, 'SOFTWARE\EqualizerAPO', 'ConfigPath', Folder) then
+    if not RegQueryStringValue(HKLM32, 'SOFTWARE\EqualizerAPO', 'ConfigPath', Folder) then
+      Folder := ExpandConstant('{commonpf64}\EqualizerAPO\config');
+  Mode := '--link-apo';
+  if Fresh then Mode := '--link-new-apo';
+  if not ExecAsOriginalUser(ExpandConstant('{app}\Zinc.exe'), Mode + ' ' + AddQuotes(RemoveBackslashUnlessRoot(Folder)), '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    MsgBox(CustomMessage('ApoLinkError'), mbInformation, MB_OK);
+end;
+
 procedure InitializeWizard;
 begin
   ApoPage := CreateDownloadPage(CustomMessage('ApoDownload'), CustomMessage('ApoDevice'), nil);
@@ -153,7 +182,7 @@ begin
       if ((ExitCode <> 0) and (ExitCode <> 3010)) or (not ApoInstalled) then
         MsgBox(CustomMessage('ApoFailed'), mbInformation, MB_OK)
       else
-        MsgBox(CustomMessage('ApoLink'), mbInformation, MB_OK);
+        LinkAPO(True);
     except
       Log('Equalizer APO: ' + GetExceptionMessage);
       MsgBox(CustomMessage('ApoFailed') + #13#10 + GetExceptionMessage, mbInformation, MB_OK);
@@ -166,7 +195,11 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep <> ssPostInstall then Exit;
-  if CanOfferAPO and WizardIsTaskSelected('equalizerapo') then
+  if WizardSilent then Exit;
+  if ApoInstalled then begin
+    if WizardIsTaskSelected('linkapo') or WizardIsTaskSelected('equalizerapo') then
+      LinkAPO(False);
+  end else if CanOfferAPO and WizardIsTaskSelected('equalizerapo') then
     InstallAPO;
 end;
 #endif

@@ -8,12 +8,12 @@
 
 Switch outputs in one click. Adjust an app without leaving the keyboard.
 
-[![Download](https://img.shields.io/badge/Download-Zinc%200.5.4-0969da?style=flat-square&logo=github)](https://github.com/kxtfn/zinc/releases/download/v0.5.4/Zinc-Setup-0.5.4-x64.exe)
+[![Download](https://img.shields.io/badge/Download-Zinc%200.5.5-0969da?style=flat-square&logo=github)](https://github.com/kxtfn/zinc/releases/download/v0.5.5/Zinc-Setup-0.5.5-x64.exe)
 ![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011%20x64-444?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-2024-B7410E?style=flat-square&logo=rust&logoColor=white)
 [![Windows build](https://github.com/kxtfn/zinc/actions/workflows/windows.yml/badge.svg)](https://github.com/kxtfn/zinc/actions/workflows/windows.yml)
 
-[**Installer**](https://github.com/kxtfn/zinc/releases/download/v0.5.4/Zinc-Setup-0.5.4-x64.exe) · [Portable ZIP](https://github.com/kxtfn/zinc/releases/download/v0.5.4/Zinc-0.5.4-x64.zip) · [All releases](https://github.com/kxtfn/zinc/releases) · [По-русски](docs/guide.ru.md)
+[**Installer**](https://github.com/kxtfn/zinc/releases/download/v0.5.5/Zinc-Setup-0.5.5-x64.exe) · [Portable ZIP](https://github.com/kxtfn/zinc/releases/download/v0.5.5/Zinc-0.5.5-x64.zip) · [All releases](https://github.com/kxtfn/zinc/releases) · [По-русски](docs/guide.ru.md)
 
 <img src="docs/mixer.png" alt="Light mixer showing output selection, search and app volume" width="52%"> <img src="docs/mixer-dark.png" alt="Dark mixer in Russian at minimum width" width="43%">
 
@@ -48,9 +48,9 @@ Switch outputs in one click. Adjust an app without leaving the keyboard.
 
 Exit Zinc from the tray before upgrading. Setup installs for your account and starts Zinc in the tray at sign-in by default. For portable use, extract the ZIP and keep `Zinc.portable` beside `Zinc.exe`.
 
-**Optional system EQ.** Select **Install Equalizer APO** in Setup. Choose your headphones or speakers in the APO wizard and restart if prompted. In Zinc, export the EQ profile and enable automatic updates. In Equalizer APO Configuration Editor, add an Include using the copied path and save. [Setup guide](https://sourceforge.net/p/equalizerapo/wiki/Documentation/).
+**Optional system EQ.** Select **Install Equalizer APO** or **Connect the Zinc profile** if APO is already installed. Select your playback devices when prompted and restart if required. Setup backs up `config.txt`, adds the Include once and enables automatic updates for the current output. No manual export required.
 
-The packages are unsigned. [SHA-256 checksums](https://github.com/kxtfn/zinc/releases/download/v0.5.4/SHA256SUMS.txt) are available for both. Apps with explicit routing may stay on their original output.
+The packages are unsigned. [SHA-256 checksums](https://github.com/kxtfn/zinc/releases/download/v0.5.5/SHA256SUMS.txt) are available for both. Apps with explicit routing may stay on their original output.
 
 <details>
 <summary>Build from source</summary>
