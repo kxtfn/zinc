@@ -86,7 +86,7 @@ fn paint(dc: HDC, card: &Card, width: i32) {
         w!("Segoe MDL2 Assets"),
         20,
         400,
-        t.accent,
+        t.text,
         DT_CENTER,
     );
     text(
@@ -118,7 +118,7 @@ fn paint(dc: HDC, card: &Card, width: i32) {
         w!("Consolas"),
         15,
         600,
-        if card.mute { t.red } else { t.accent },
+        if card.mute { t.red } else { t.text },
         DT_RIGHT,
     );
     fill(bounds(62, 49, 287, 53), t.side);
@@ -127,7 +127,7 @@ fn paint(dc: HDC, card: &Card, width: i32) {
     {
         fill(
             bounds(62, 49, 62 + 225 * i32::from(value) / 100, 53),
-            t.accent,
+            t.load,
         )
     }
 }

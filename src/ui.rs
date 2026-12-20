@@ -10,7 +10,7 @@ fn tag(ui: &mut Ui, t: &str) {
     ui.label(
         RichText::new(t)
             .font(theme::semibold(11.5))
-            .color(theme::t(ui).accent),
+            .color(theme::t(ui).text),
     );
 }
 fn matches_query(rows: &[Row], query: &str) -> bool {
@@ -119,6 +119,7 @@ pub struct App {
     icons: icons::Cache,
     layout: Option<(usize, usize)>,
     pin: bool,
+    caption: Option<(isize, bool, egui::Color32)>,
     query: String,
     history: std::collections::VecDeque<f32>,
     history_output: String,
@@ -213,6 +214,7 @@ impl App {
             icons: icons::Cache::new(cc.egui_ctx.clone()),
             layout: None,
             pin: false,
+            caption: None,
             query: String::new(),
             history: Default::default(),
             history_output: String::new(),
@@ -250,7 +252,7 @@ impl App {
     fn header(&mut self, ui: &mut Ui) {
         let t = theme::t(ui);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.;
+            ui.spacing_mut().item_spacing.x = 5.;
             ui.spacing_mut().button_padding = egui::vec2(4., 2.);
             for (i, label) in [
                 tr!("Mixer", "Микшер"),
@@ -262,21 +264,27 @@ impl App {
             .enumerate()
             {
                 let current = self.page == i;
-                let b = ui.add(
-                    Button::new(RichText::new(*label).size(13.).color(if current {
-                        t.text
-                    } else {
-                        t.weak
-                    }))
-                    .frame(false)
-                    .min_size(egui::vec2(58., 27.)),
-                );
+                let glyph = ["\u{e8fd}", "\u{e7f5}", "\u{e9d9}", "\u{e713}"][i];
+                let b = ui
+                    .add(
+                        Button::new(RichText::new(glyph).font(symbol(16.)).color(if current {
+                            t.text
+                        } else {
+                            t.weak
+                        }))
+                        .frame(false)
+                        .min_size(egui::vec2(34., 29.)),
+                    )
+                    .on_hover_text(*label);
+                b.widget_info(|| {
+                    egui::WidgetInfo::selected(egui::Role::Tab, true, current, *label)
+                });
                 if current {
                     let p = b.rect.center_bottom() - egui::vec2(0., 2.);
                     ui.painter().rect_filled(
-                        egui::Rect::from_center_size(p, egui::vec2(18., 3.)),
+                        egui::Rect::from_center_size(p, egui::vec2(15., 2.5)),
                         2.,
-                        t.accent,
+                        theme::accent(ui),
                     );
                 }
                 if b.clicked() {
@@ -290,7 +298,7 @@ impl App {
                 if ui
                     .add(
                         Button::new(RichText::new("\u{e896}").font(symbol(14.)))
-                            .min_size(egui::vec2(26., 24.)),
+                            .min_size(egui::vec2(28., 27.)),
                     )
                     .on_hover_text(if icon {
                         tr!("To tray", "В трей")
@@ -322,6 +330,36 @@ impl App {
                         } else {
                             egui::WindowLevel::Normal
                         }));
+                }
+                if self.page == 0 {
+                    if !self.query.is_empty() && ui.small_button("×").clicked() {
+                        self.query.clear();
+                    }
+                    let w = (ui.available_width() - 18.).clamp(70., 196.);
+                    let field = ui.add(
+                        egui::TextEdit::singleline(&mut self.query)
+                            .desired_width(w)
+                            .margin(egui::Margin::symmetric(7, 4))
+                            .hint_text(tr!("Search apps or PID", "Название или PID")),
+                    );
+                    if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
+                        field.request_focus();
+                    }
+                    if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        self.query.clear();
+                    }
+                } else {
+                    ui.label(
+                        RichText::new(
+                            [
+                                tr!("Mixer", "Микшер"),
+                                tr!("Outputs", "Выходы"),
+                                tr!("Equalizer", "Эквалайзер"),
+                                tr!("Settings", "Настройки"),
+                            ][self.page],
+                        )
+                        .font(theme::semibold(13.)),
+                    );
                 }
             });
         });
@@ -366,9 +404,9 @@ impl App {
             p.vline(x, r.y_range(), (1., t.line));
         }
         let colors = if self.settings.dark {
-            [0x58c9ff, 0xb7a6ff, 0xff88b3]
+            [0x46cff4, 0x9b8cff, 0xff7aa8]
         } else {
-            [0x008ec4, 0x7355df, 0xdc3970]
+            [0x0a8bbd, 0x6a52ec, 0xd6336c]
         };
         let active = snap.rows.iter().filter(|s| s.active).count();
         let muted = snap.rows.iter().filter(|s| s.mute).count();
@@ -415,7 +453,21 @@ impl App {
                     ));
                 }
                 if points.len() > 1 {
-                    p.add(egui::Shape::line(points, (1.5, color)));
+                    let mut mesh = egui::Mesh::default();
+                    for (index, point) in points.iter().enumerate() {
+                        let top = mesh.vertices.len() as u32;
+                        mesh.colored_vertex(*point, color.gamma_multiply(0.20));
+                        mesh.colored_vertex(
+                            egui::pos2(point.x, r.bottom() - 2.),
+                            egui::Color32::TRANSPARENT,
+                        );
+                        if index > 0 {
+                            mesh.add_triangle(top - 2, top - 1, top);
+                            mesh.add_triangle(top - 1, top + 1, top);
+                        }
+                    }
+                    p.add(egui::Shape::mesh(mesh));
+                    p.add(egui::Shape::line(points, (1.35, color)));
                 }
             }
         }
@@ -455,7 +507,7 @@ impl App {
                         egui::Align2::CENTER_CENTER,
                         glyph,
                         symbol(16.),
-                        t.accent,
+                        t.weak,
                     );
                 }
                 let w = (ui.available_width() * 0.26).clamp(78., 123.);
@@ -496,13 +548,23 @@ impl App {
                     (ui.available_width() - if group { 95. } else { 68. }).max(48.);
                 let resp = ui
                     .scope(|ui| {
+                        ui.spacing_mut().interact_size.y = 18.;
                         let v = ui.visuals_mut();
-                        v.selection.bg_fill = if mute { t.faint } else { t.accent };
+                        v.selection.bg_fill = if mute {
+                            t.ctl
+                        } else if v.dark_mode {
+                            egui::Color32::from_gray(181)
+                        } else {
+                            egui::Color32::from_gray(96)
+                        };
+                        v.widgets.inactive.bg_fill = t.btn;
+
                         v.widgets.inactive.bg_stroke = egui::Stroke::new(1., t.ctl);
                         v.widgets.inactive.corner_radius = egui::CornerRadius::same(9);
                         ui.add(
                             Slider::new(&mut value, 0..=100)
                                 .show_value(false)
+                                .handle_shape(egui::style::HandleShape::Circle)
                                 .trailing_fill(true)
                                 .text(""),
                         )
@@ -649,7 +711,7 @@ impl App {
         }
         self.layout = Some(key);
         let target = match self.page {
-            0 => 225. + count.clamp(1, 14) as f32 * 27.,
+            0 => 227. + count.clamp(1, 14) as f32 * 27.,
             1 => 232. + count as f32 * 31.,
             2 => 565.,
             _ => 498.,
@@ -695,10 +757,10 @@ impl App {
                 let b = Button::new(
                     RichText::new(short)
                         .font(theme::semibold(12.5))
-                        .color(if active { t.seltext } else { t.text }),
+                        .color(if active { t.seltext } else { t.weak }),
                 )
                 .selected(active)
-                .stroke((1., if active { t.accent } else { t.line }))
+                .stroke((1., if active { t.ctl } else { t.line }))
                 .truncate();
                 if ui.add_sized([w, 25.], b).on_hover_text(&d.name).clicked() {
                     self.switch(d.id.clone(), false)
@@ -732,32 +794,17 @@ impl App {
                     ui.spacing_mut().button_padding = egui::vec2(5., 1.);
                     ui.label(RichText::new(tr!("Apps", "Приложения")).font(theme::semibold(13.)));
                     ui.add_space(4.);
-
-                    for (i, t) in [
-                        tr!("All", "Все"),
-                        tr!("Active", "Активны"),
-                        tr!("Hidden", "Скрытые"),
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        ui.selectable_value(&mut self.filter, i, *t);
-                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if !self.query.is_empty() && ui.small_button("×").clicked() {
-                            self.query.clear();
-                        }
-                        let w = ui.available_width().clamp(64., 165.);
-                        let field = ui.add(
-                            egui::TextEdit::singleline(&mut self.query)
-                                .desired_width(w - 10.)
-                                .hint_text(tr!("Search apps", "Поиск")),
-                        );
-                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::F)) {
-                            field.request_focus();
-                        }
-                        if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                            self.query.clear();
+                        for (i, t) in [
+                            tr!("All", "Все"),
+                            tr!("Active", "Активны"),
+                            tr!("Hidden", "Скрытые"),
+                        ]
+                        .iter()
+                        .enumerate()
+                        .rev()
+                        {
+                            ui.selectable_value(&mut self.filter, i, *t);
                         }
                     });
                 });
@@ -1338,7 +1385,34 @@ impl eframe::App for App {
         if let Ok(h) = frame.window_handle()
             && let RawWindowHandle::Win32(w) = h.as_raw()
         {
-            self.state.lock().unwrap().hwnd = w.hwnd.get()
+            let hwnd = w.hwnd.get();
+            self.state.lock().unwrap().hwnd = hwnd;
+            let dark = self.settings.dark;
+            let bg = match (dark, self.settings.instrument) {
+                (true, false) => theme::DARK.bg,
+                (false, false) => theme::LIGHT.bg,
+                (true, true) => theme::OLD_DARK.bg,
+                (false, true) => theme::OLD_LIGHT.bg,
+            };
+            if self.caption != Some((hwnd, dark, bg)) {
+                use windows::Win32::Graphics::Dwm::*;
+                let color = u32::from_le_bytes([bg.r(), bg.g(), bg.b(), 0]);
+                // Windows 10 ignores the Windows 11 caption color attribute.
+                for (attr, val) in [
+                    (DWMWA_USE_IMMERSIVE_DARK_MODE, u32::from(dark)),
+                    (DWMWA_CAPTION_COLOR, color),
+                ] {
+                    unsafe {
+                        let _ = DwmSetWindowAttribute(
+                            HWND(hwnd as _),
+                            attr,
+                            std::ptr::from_ref(&val).cast(),
+                            4,
+                        );
+                    }
+                }
+                self.caption = Some((hwnd, dark, bg));
+            }
         }
         self.events(ctx);
         if std::env::var_os("ZINC_UI_TEST").is_some() {

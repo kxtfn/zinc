@@ -99,52 +99,77 @@ pub const OLD_DARK: Tokens = Tokens {
     tracksel: hex(0x3F868E),
 };
 
+// Graphite uses the neutral window and precomposited Fluent surfaces from
+// https://github.com/Ray-lea/Argus/blob/v0.9.1/resources/theme.json
+// Panel = white over the window (3.5% dark / 50% light).
+// Control face = white over the panel (6% dark / 72% light).
 pub const DARK: Tokens = Tokens {
-    bg: hex(0x101722),
-    panel: hex(0x182231),
-    side: hex(0x0C131D),
-    field: hex(0x0D1521),
-    btn: hex(0x223249),
-    text: hex(0xE6EDF7),
-    weak: hex(0xADBDD2),
-    faint: hex(0x91A4BD),
-    sep: hex(0x243248),
-    line: hex(0x374A63),
-    ctl: hex(0x899FBD),
-    hover: hex(0x1C3048),
-    sel: hex(0x244777),
-    seltext: hex(0xF5F9FF),
-    accent: hex(0x8BBAFF),
-    amber: hex(0xFFCA74),
-    red: hex(0xFFA1AB),
-    load: hex(0x67DACA),
-    track: hex(0x304156),
-    tracksel: hex(0x335687),
+    bg: hex(0x202020),
+    panel: hex(0x282828),
+    side: hex(0x353535),
+    field: hex(0x2d2d2d),
+    btn: hex(0x353535),
+    text: hex(0xf1f2f6),
+    weak: hex(0xa9adbb),
+    faint: hex(0xa1a1ab),
+    sep: hex(0x373737),
+    line: hex(0x373737),
+    ctl: hex(0x989898),
+    hover: hex(0x323232),
+    sel: hex(0x424242),
+    seltext: hex(0xf1f2f6),
+    accent: hex(0x4cc2ff),
+    amber: hex(0xf4b446),
+    red: hex(0xff6a5c),
+    load: hex(0x46cff4),
+    track: hex(0x494949),
+    tracksel: hex(0x414141),
 };
-
 pub const LIGHT: Tokens = Tokens {
-    bg: hex(0xEDF4F8),
-    panel: hex(0xF8FAFC),
-    side: hex(0xE1E9F4),
-    field: hex(0xFFFFFF),
-    btn: hex(0xFDFEFF),
-    text: hex(0x162438),
-    weak: hex(0x475970),
-    faint: hex(0x586A82),
-    sep: hex(0xDCE4EF),
-    line: hex(0xD6DFE7),
-    ctl: hex(0x566D8A),
-    hover: hex(0xE5EFFD),
-    sel: hex(0xD5E6FF),
-    seltext: hex(0x102647),
-    accent: hex(0x005DA8),
-    amber: hex(0x7B4800),
-    red: hex(0xA21D38),
-    load: hex(0x006D65),
-    track: hex(0xCEDBEA),
-    tracksel: hex(0xBACEEA),
+    bg: hex(0xf3f3f3),
+    panel: hex(0xf9f9f9),
+    side: hex(0xfefefe),
+    field: hex(0xfcfcfc),
+    btn: hex(0xfdfdfd),
+    text: hex(0x1b1c22),
+    weak: hex(0x5b5f6d),
+    faint: hex(0x646470),
+    sep: hex(0xe6e6e6),
+    line: hex(0xe6e6e6),
+    ctl: hex(0x777777),
+    hover: hex(0xefefef),
+    sel: hex(0xffffff),
+    seltext: hex(0x1b1c22),
+    accent: hex(0x0067c0),
+    amber: hex(0x805000),
+    red: hex(0xc42b1c),
+    load: hex(0x0a8bbd),
+    track: hex(0xe9e9e9),
+    tracksel: hex(0xeeeeee),
 };
 
+pub fn accent(ui: &egui::Ui) -> Color32 {
+    let t = t(ui);
+    if t.bg == OLD_DARK.bg || t.bg == OLD_LIGHT.bg {
+        return t.accent;
+    }
+    use windows::UI::ViewManagement::{UIColorType, UISettings};
+    static SYSTEM: std::sync::OnceLock<Option<[Color32; 2]>> = std::sync::OnceLock::new();
+    let palette = SYSTEM.get_or_init(|| {
+        let settings = UISettings::new().ok()?;
+        let shade = |kind| {
+            settings
+                .GetColorValue(kind)
+                .ok()
+                .map(|c| Color32::from_rgb(c.R, c.G, c.B))
+        };
+        Some([
+            shade(UIColorType::AccentDark1)?,
+            shade(UIColorType::AccentLight2)?,
+        ])
+    });
+    palette.map_or(t.accent, |colors| colors[ui.visuals().dark_mode as usize])
+}
 /// Tokens of the current theme.
 pub fn t(ui: &egui::Ui) -> &'static Tokens {
     tokens(ui.visuals())
@@ -290,7 +315,7 @@ fn visuals(v: &mut egui::Visuals, t: &Tokens, dark: bool) {
     v.selection.bg_fill = t.sel;
     v.selection.stroke = Stroke::new(1.0, t.seltext);
 
-    let r = CornerRadius::same(5);
+    let r = CornerRadius::same(4);
     let w = &mut v.widgets;
     w.noninteractive.bg_fill = t.panel;
     w.noninteractive.weak_bg_fill = t.panel;
@@ -307,14 +332,14 @@ fn visuals(v: &mut egui::Visuals, t: &Tokens, dark: bool) {
 
     w.hovered.bg_fill = t.hover;
     w.hovered.weak_bg_fill = t.hover;
-    w.hovered.bg_stroke = Stroke::new(1.5, t.accent);
+    w.hovered.bg_stroke = Stroke::new(1., t.ctl);
     w.hovered.fg_stroke = Stroke::new(1.0, t.text);
     w.hovered.corner_radius = r;
     w.hovered.expansion = 0.0;
 
     w.active.bg_fill = t.sel;
     w.active.weak_bg_fill = t.sel;
-    w.active.bg_stroke = Stroke::new(1.5, t.accent);
+    w.active.bg_stroke = Stroke::new(1., t.ctl);
     w.active.fg_stroke = Stroke::new(1.0, t.seltext);
     w.active.corner_radius = r;
     w.active.expansion = 0.0;
@@ -334,6 +359,22 @@ fn visuals(v: &mut egui::Visuals, t: &Tokens, dark: bool) {
     tb.selected_row_fill = Some(t.sel);
     tb.outer_stroke = Stroke::NONE;
     tb.cell_margin = Margin::symmetric(8, 0);
+}
+
+#[test]
+fn graphite_surfaces_are_neutral() {
+    assert_eq!(DARK.bg, hex(0x202020));
+    assert_eq!(LIGHT.bg, hex(0xf3f3f3));
+    assert_eq!(DARK.panel, hex(0x282828));
+    assert_eq!(LIGHT.panel, hex(0xf9f9f9));
+    for t in [LIGHT, DARK] {
+        for c in [
+            t.bg, t.panel, t.side, t.field, t.btn, t.sel, t.hover, t.line, t.track,
+        ] {
+            assert_eq!(c.r(), c.g());
+            assert_eq!(c.g(), c.b());
+        }
+    }
 }
 
 #[test]

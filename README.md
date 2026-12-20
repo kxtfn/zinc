@@ -8,7 +8,7 @@
 
 One click on an output. One middle-click in the tray to switch back.
 
-![Version](https://img.shields.io/badge/version-0.5.0-204EAD?style=flat-square)
+![Version](https://img.shields.io/badge/version-0.5.1-204EAD?style=flat-square)
 ![Status](https://img.shields.io/badge/status-preview-D97706?style=flat-square)
 ![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011%20x64-0078D4?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-2024-B7410E?style=flat-square&logo=rust&logoColor=white)
@@ -48,14 +48,14 @@ Zinc is the audio companion to [Radon](https://github.com/kxtfn/radon) and [Irid
 
 ## Install
 
-[Latest release](https://github.com/kxtfn/zinc/releases/latest) · [SHA-256 checksums](https://github.com/kxtfn/zinc/releases/download/v0.5.0/SHA256SUMS.txt)
+[Latest release](https://github.com/kxtfn/zinc/releases/latest) · [SHA-256 checksums](https://github.com/kxtfn/zinc/releases/download/v0.5.1/SHA256SUMS.txt)
 
 Before upgrading, right-click the Zinc tray icon and choose **Quit Zinc** or **Выйти из Zinc**.
 
-- [**Zinc-Setup-0.5.0-x64.exe**](https://github.com/kxtfn/zinc/releases/download/v0.5.0/Zinc-Setup-0.5.0-x64.exe) installs for your account. Leave **Start Zinc in the system tray when I sign in** enabled for automatic startup. Click the tray icon or launch Zinc from Start to open the mixer.
-- [**Portable**](https://github.com/kxtfn/zinc/releases/download/v0.5.0/Zinc-0.5.0-x64.zip) — extract `Zinc-0.5.0-x64.zip` and keep `Zinc.portable` beside `Zinc.exe`. Settings live in the adjacent `ZincData` folder. Installed builds use `%LOCALAPPDATA%\Zinc`.
+- [**Zinc-Setup-0.5.1-x64.exe**](https://github.com/kxtfn/zinc/releases/download/v0.5.1/Zinc-Setup-0.5.1-x64.exe) installs for your account. Leave **Start Zinc in the system tray when I sign in** enabled for automatic startup. Click the tray icon or launch Zinc from Start to open the mixer.
+- [**Portable**](https://github.com/kxtfn/zinc/releases/download/v0.5.1/Zinc-0.5.1-x64.zip) — extract `Zinc-0.5.1-x64.zip` and keep `Zinc.portable` beside `Zinc.exe`. Settings live in the adjacent `ZincData` folder. Installed builds use `%LOCALAPPDATA%\Zinc`.
 
-English is the default. Choose **Settings → Language → Русский** to switch immediately. Zinc remembers your choice.
+English is the default. Click the gear icon and choose **Settings → Language → Русский** to switch immediately. Zinc remembers your choice.
 
 The preview is unsigned. Compare the package hash from `Get-FileHash` with `SHA256SUMS.txt`. There is no background service or driver bundled with Zinc.
 
@@ -100,6 +100,8 @@ Run `.\installer\build.ps1` to produce the installer, portable ZIP and checksums
 | [eq.rs](src/eq.rs) | Biquads, presets, preview player and APO export |
 | [ui.rs](src/ui.rs) · [theme.rs](src/theme.rs) | Panel, scenes, layout and theme tokens |
 | [logo.rs](src/logo.rs) · [build.rs](build.rs) | Zn cell artwork, application icon and version resources |
+
+Graphite uses the neutral surfaces and chart colors of [Argus 0.9.1](https://github.com/Ray-lea/Argus/blob/v0.9.1/resources/theme.json). Zinc composites the panel colors on a solid background and reads the Windows accent at launch.
 
 ## Preview limitations
 

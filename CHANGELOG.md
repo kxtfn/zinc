@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 — 2026-12-20
+
+- Update Graphite Light and Dark with neutral panels, text and chart colors based on the [Argus 0.9.1 palette](https://github.com/Ray-lea/Argus/blob/v0.9.1/resources/theme.json).
+- Use the Windows accent for the selected tab and match the native title bar to the mixer on supported Windows versions.
+- Move app search to the toolbar and add a shaded peak graph. Hover over each navigation icon for its label.
+
 ## 0.5.0 — 2026-12-20
 
 - Fit more applications in the mixer with a single navigation bar, compact controls and denser rows.
