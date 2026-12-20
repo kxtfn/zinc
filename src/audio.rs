@@ -403,6 +403,7 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
             (s.visible, s.settings.comm)
         };
         let mut event = None;
+        let mut wheel_feedback = false;
         if let Some(cmd) = pending.take() {
             match cmd {
                 Command::Stop => break,
@@ -457,6 +458,15 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
                         ))
                     }
                 }
+                Command::Wheel(output, delta) => {
+                    if output == a.snap.output
+                        && let Some(endpoint) = &a.master
+                        && let Ok(level) = unsafe { endpoint.GetMasterVolumeLevelScalar() }
+                    {
+                        let target = (pct(level) as i32 + delta).clamp(0, 100) as u8;
+                        wheel_feedback = a.set("", Some(target), None).is_ok();
+                    }
+                }
                 Command::Write(output, items) => {
                     if output == a.snap.output {
                         let n = items
@@ -508,6 +518,9 @@ pub fn worker(shared: Arc<Mutex<Shared>>, rx: Receiver<Command>) {
                 s.last = s.snap.output.clone()
             }
             s.snap = a.snap.clone();
+            if wheel_feedback {
+                crate::tray::post(s.tray, windows::Win32::UI::WindowsAndMessaging::WM_APP + 4);
+            }
             if s.settings.auto_eq && !s.snap.output.is_empty() {
                 let p = s
                     .settings

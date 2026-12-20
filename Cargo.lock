@@ -3540,7 +3540,7 @@ dependencies = [
 
 [[package]]
 name = "zinc"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "eframe",
  "image",

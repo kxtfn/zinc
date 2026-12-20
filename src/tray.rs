@@ -317,16 +317,148 @@ fn keys(h: HWND, state: &State) {
         }
     }
 }
+// Install only during a notification area hover. Keep shell calls, audio I/O
+// and locks out of the mouse callback.
+const TRAY_WHEEL: u32 = WM_APP + 5;
+const HOVER_TIMER: usize = 3;
+#[derive(Clone, Copy)]
+struct Hover {
+    hook: HHOOK,
+    hwnd: HWND,
+    rect: RECT,
+    remainder: i32,
+}
+thread_local! {
+    // Rust 1.100 also checks the generated TLS wrapper on Windows.
+    #[allow(clippy::missing_const_for_thread_local)]
+    static HOVER: std::cell::Cell<Option<Hover>> = const { std::cell::Cell::new(None) };
+}
+fn inside(r: RECT, p: POINT) -> bool {
+    (r.left..r.right).contains(&p.x) && (r.top..r.bottom).contains(&p.y)
+}
+fn detents(remainder: &mut i32, delta: i32) -> i32 {
+    *remainder += delta;
+    let n = *remainder / 120;
+    *remainder %= 120;
+    n
+}
+fn stop_hover() {
+    if let Some(h) = HOVER.take() {
+        unsafe {
+            let _ = KillTimer(Some(h.hwnd), HOVER_TIMER);
+            let _ = UnhookWindowsHookEx(h.hook);
+        }
+    }
+}
+fn icon_under_cursor(hwnd: HWND) -> Option<RECT> {
+    let id = NOTIFYICONIDENTIFIER {
+        cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as _,
+        hWnd: hwnd,
+        uID: 1,
+        ..Default::default()
+    };
+    unsafe {
+        let rect = Shell_NotifyIconGetRect(&id).ok()?;
+        let mut p = POINT::default();
+        GetCursorPos(&mut p).ok()?;
+        inside(rect, p).then_some(rect)
+    }
+}
+fn start_hover(hwnd: HWND) {
+    if HOVER.get().is_some() {
+        return;
+    }
+    let Some(rect) = icon_under_cursor(hwnd) else {
+        return;
+    };
+    unsafe {
+        let Ok(module) = GetModuleHandleW(PCWSTR::null()) else {
+            return;
+        };
+        let Ok(hook) =
+            SetWindowsHookExW(WH_MOUSE_LL, Some(wheel_hook), Some(HINSTANCE(module.0)), 0)
+        else {
+            return;
+        };
+        HOVER.set(Some(Hover {
+            hook,
+            hwnd,
+            rect,
+            remainder: 0,
+        }));
+        if SetTimer(Some(hwnd), HOVER_TIMER, 150, None) == 0 {
+            stop_hover();
+        }
+    }
+}
+unsafe extern "system" fn wheel_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        if code == 0
+            && wp.0 as u32 == WM_MOUSEWHEEL
+            && let Some(mut hover) = HOVER.get()
+        {
+            let e = &*(lp.0 as *const MSLLHOOKSTRUCT);
+            if inside(hover.rect, e.pt) {
+                let delta = (e.mouseData >> 16) as i16 as i32;
+                let n = detents(&mut hover.remainder, delta);
+                HOVER.set(Some(hover));
+                let fine = GetAsyncKeyState(VK_SHIFT.0 as i32) < 0;
+                if n == 0
+                    || PostMessageW(
+                        Some(hover.hwnd),
+                        TRAY_WHEEL,
+                        WPARAM(fine as usize),
+                        LPARAM(n as isize),
+                    )
+                    .is_ok()
+                {
+                    return LRESULT(1);
+                }
+            }
+        }
+        CallNextHookEx(None, code, wp, lp)
+    }
+}
+#[test]
+fn tray_wheel_handles_fractional_steps_and_reversal() {
+    let mut remainder = 0;
+    for (delta, expected) in [(30, 0), (90, 1), (-60, 0), (60, 0), (-360, -3), (240, 2)] {
+        assert_eq!(detents(&mut remainder, delta), expected);
+    }
+}
+#[test]
+fn tray_hit_test_excludes_adjacent_icons() {
+    let rect = RECT {
+        left: -40,
+        top: 50,
+        right: -20,
+        bottom: 70,
+    };
+    assert!(inside(rect, POINT { x: -40, y: 50 }));
+    assert!(!inside(rect, POINT { x: -20, y: 60 }));
+    assert!(!inside(rect, POINT { x: -32, y: 70 }));
+}
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         let state = STATE.get().unwrap();
         if Some(&msg) == RESTART.get() {
+            stop_hover();
             notify(h, NIM_ADD);
             return LRESULT(0);
         }
         match msg {
             CALLBACK => {
-                let swap = state.lock().unwrap().settings.swap;
+                let (swap, disabled) = {
+                    let s = state.lock().unwrap();
+                    (s.settings.swap, s.settings.disable_tray_wheel)
+                };
+                if lp.0 as u32 == WM_MOUSEMOVE {
+                    if !disabled {
+                        start_hover(h);
+                    }
+                    return LRESULT(0);
+                }
+                stop_hover();
                 match lp.0 as u32 {
                     WM_LBUTTONUP | WM_MBUTTONUP => {
                         if (lp.0 as u32 == WM_MBUTTONUP) ^ swap {
@@ -360,6 +492,24 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 }
                 _ => (),
             },
+            m if m == TRAY_WHEEL => {
+                let s = state.lock().unwrap();
+                if !s.settings.disable_tray_wheel {
+                    let step = if wp.0 != 0 { 1 } else { s.settings.step as i32 };
+                    s.send(Command::Wheel(s.snap.output.clone(), lp.0 as i32 * step));
+                }
+            }
+            WM_TIMER if wp.0 == HOVER_TIMER => {
+                if let Some(mut hover) = HOVER.get()
+                    && let Some(rect) = icon_under_cursor(h)
+                    && !state.lock().unwrap().settings.disable_tray_wheel
+                {
+                    hover.rect = rect;
+                    HOVER.set(Some(hover));
+                } else {
+                    stop_hover();
+                }
+            }
             WM_TIMER if wp.0 == 2 => {
                 if let Some(&v) = OSD.get() {
                     let _ = ShowWindow(HWND(v as _), SW_HIDE);
@@ -376,6 +526,7 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 }
             }
             WM_CLOSE => {
+                stop_hover();
                 notify(h, NIM_DELETE);
                 let _ = DestroyWindow(h);
             }

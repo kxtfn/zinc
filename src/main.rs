@@ -52,6 +52,7 @@ struct Settings {
     comm: bool,
     auto_eq: bool,
     swap: bool,
+    disable_tray_wheel: bool,
     dark: bool,
     instrument: bool,
     step: u8,
@@ -109,6 +110,7 @@ enum Command {
     Switch(String, bool),
     Write(String, Writes),
     Focus(u32, i32),
+    Wheel(String, i32),
     Refresh,
     Stop,
 }

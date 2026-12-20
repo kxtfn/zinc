@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.3 — 2026-12-20
+
+- Scroll over the Zinc tray icon to adjust output volume without opening the mixer. Hold Shift for 1% steps.
+- Click the wheel to switch outputs. Left-click opens the mixer at the bottom right.
+- Turn tray scrolling off in Settings. The volume step is shared with the sliders.
+
 ## 0.5.2 — 2026-12-20
 
 - Open Zinc at the bottom right of the tray monitor on the first click after sign-in and on subsequent clicks.

@@ -1244,6 +1244,20 @@ impl App {
                 tray::post(self.state.lock().unwrap().tray, WM_APP + 4);
             }
         });
+        let mut wheel_enabled = !self.settings.disable_tray_wheel;
+        if ui
+            .checkbox(
+                &mut wheel_enabled,
+                tr!(
+                    "Scroll over the tray icon to adjust volume",
+                    "Колесо над значком в трее меняет громкость"
+                ),
+            )
+            .changed()
+        {
+            self.settings.disable_tray_wheel = !wheel_enabled;
+            self.changed();
+        }
         if ui
             .checkbox(
                 &mut self.settings.swap,
