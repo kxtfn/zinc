@@ -1,110 +1,70 @@
 <div align="center">
 
-<img src="docs/logo.png" width="96" alt="Zinc · Zn 30">
+<img src="docs/logo.png" width="82" alt="Zinc · Zn 30">
 
 # Zinc
 
-**A native Windows mixer for switching outputs and balancing apps.**
+**A compact volume mixer for the Windows tray.**
 
-One click on an output. One middle-click in the tray to switch back.
+Switch outputs in one click. Adjust an app without leaving the keyboard.
 
-![Version](https://img.shields.io/badge/version-0.5.1-204EAD?style=flat-square)
-![Status](https://img.shields.io/badge/status-preview-D97706?style=flat-square)
-![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011%20x64-0078D4?style=flat-square)
+[![Download](https://img.shields.io/badge/Download-Zinc%200.5.2-0969da?style=flat-square&logo=github)](https://github.com/kxtfn/zinc/releases/download/v0.5.2/Zinc-Setup-0.5.2-x64.exe)
+![Windows](https://img.shields.io/badge/Windows-10%20%C2%B7%2011%20x64-444?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-2024-B7410E?style=flat-square&logo=rust&logoColor=white)
-![egui](https://img.shields.io/badge/UI-egui%200.38-5A6B7D?style=flat-square)
-![No telemetry](https://img.shields.io/badge/telemetry-none-2E7D32?style=flat-square)
+[![Windows build](https://github.com/kxtfn/zinc/actions/workflows/windows.yml/badge.svg)](https://github.com/kxtfn/zinc/actions/workflows/windows.yml)
 
-**[Download for Windows](https://github.com/kxtfn/zinc/releases/latest)** &nbsp;·&nbsp; [Install](#install) &nbsp;·&nbsp; [Shortcuts](#shortcuts) &nbsp;·&nbsp; [Build](#build) &nbsp;·&nbsp; [Changelog](CHANGELOG.md) &nbsp;·&nbsp; [По-русски](docs/guide.ru.md)
+[**Installer**](https://github.com/kxtfn/zinc/releases/download/v0.5.2/Zinc-Setup-0.5.2-x64.exe) · [Portable ZIP](https://github.com/kxtfn/zinc/releases/download/v0.5.2/Zinc-0.5.2-x64.zip) · [All releases](https://github.com/kxtfn/zinc/releases) · [По-русски](docs/guide.ru.md)
 
-<img src="docs/mixer.png" alt="Zinc mixer with grouped sessions and three output shortcuts" width="46%"> <img src="docs/mixer-dark.png" alt="Compact mixer in Russian at minimum width" width="38%">
+<img src="docs/mixer.png" alt="Light mixer showing output selection, search and app volume" width="52%"> <img src="docs/mixer-dark.png" alt="Dark mixer in Russian at minimum width" width="43%">
 
-<sub>Graphite Light & Dark · English and Russian · Sample sessions</sub>
+<sub>Graphite Light and Dark · Sample sessions</sub>
 
 </div>
 
----
+## From the tray
 
-Zinc is the audio companion to [Radon](https://github.com/kxtfn/radon) and [Iridium](https://github.com/kxtfn/iridium). All three use the periodic-table cell mark, compact controls, Segoe UI and Consolas, and the Graphite and Instrument palettes.
+**Left-click** the Zinc icon to open the mixer at the bottom right of that monitor, inside the desktop work area. The panel grows upward when more apps appear. Drag it elsewhere if you like. The next tray click to reopen it brings it back to the corner.
 
-## What you get
+**Middle-click** to switch back to the previous output. **Right-click** to select a device, toggle mute or quit. Swap the left and middle buttons in Settings.
 
-| Area | Controls |
-| --- | --- |
-| Output | Click a device to switch. Star preferred devices and jump back to the last available output from the tray. |
-| Calls | Choose the microphone separately. Changing the communications role is opt-in. |
-| Mixer | Control the endpoint, apps and individual sessions. Pin frequent apps or hide idle ones. |
-| Scenes | Recall an output, optional input, app levels, group mute and an EQ profile. Undo within ten seconds. |
-| Equalizer | Ten bands, six presets, WAV preview and optional Equalizer APO configuration export. |
-| Appearance | Graphite or Instrument, light or dark, with an always-on-top option. |
+## Inside the mixer
 
-**Live overview.** Follow the output peak over eight seconds and see how many sessions are active or muted. Press **Ctrl + F** to find an app by name or process ID.
-
-**Compact controls.** Each row includes the Windows app icon, level, meter and mute button. A small notification shows the selected output and volume without taking focus.
-
-<img src="docs/output.png" width="300" alt="Light output notification"> <img src="docs/output-dark.png" width="300" alt="Dark output notification">
-
-**Two streams, one slider.** Set an app with sessions at 80% and 20% to 60%. Zinc sets the sessions to 60% and 15%. Expand the app to change them independently or use the menu to level them.
-
-## Install
-
-[Latest release](https://github.com/kxtfn/zinc/releases/latest) · [SHA-256 checksums](https://github.com/kxtfn/zinc/releases/download/v0.5.1/SHA256SUMS.txt)
-
-Before upgrading, right-click the Zinc tray icon and choose **Quit Zinc** or **Выйти из Zinc**.
-
-- [**Zinc-Setup-0.5.1-x64.exe**](https://github.com/kxtfn/zinc/releases/download/v0.5.1/Zinc-Setup-0.5.1-x64.exe) installs for your account. Leave **Start Zinc in the system tray when I sign in** enabled for automatic startup. Click the tray icon or launch Zinc from Start to open the mixer.
-- [**Portable**](https://github.com/kxtfn/zinc/releases/download/v0.5.1/Zinc-0.5.1-x64.zip) — extract `Zinc-0.5.1-x64.zip` and keep `Zinc.portable` beside `Zinc.exe`. Settings live in the adjacent `ZincData` folder. Installed builds use `%LOCALAPPDATA%\Zinc`.
-
-English is the default. Click the gear icon and choose **Settings → Language → Русский** to switch immediately. Zinc remembers your choice.
-
-The preview is unsigned. Compare the package hash from `Get-FileHash` with `SHA256SUMS.txt`. There is no background service or driver bundled with Zinc.
+- **Mixer** — see the last eight seconds of output activity, find apps by name or PID, and pin, hide or expand grouped sessions. Moving a group slider preserves relative levels.
+- **Outputs** — switch speakers, headphones or microphones. Mark favorites and choose whether to switch the communications device too.
+- **[Equalizer](docs/equalizer.png)** — preview six presets or your own ten-band curve with a demo or WAV. System-wide processing requires [Equalizer APO](https://sourceforge.net/projects/equalizerapo/) with `Zinc-EQ.txt` included.
+- **Settings** — save scenes, choose a palette or switch between English and Russian. Click the gear icon for **Language → Русский**.
 
 ## Shortcuts
 
-| Input | Action |
+| Keys | Action |
 | --- | --- |
-| Left / middle / right tray click | Panel / previous output / menu |
-| Ctrl + Alt + Z | Show or hide the panel |
+| Ctrl + Alt + Z | Show or hide Zinc |
 | Ctrl + Alt + X | Switch output |
-| Ctrl + Alt + M | Toggle master mute |
-| Ctrl + Alt + ↑ / ↓ | Adjust the output |
-| Ctrl + Alt + ← / → | Adjust the foreground app when its audio session can be identified |
-| Wheel over a slider | Adjustable step, hold Shift for 1% |
+| Ctrl + Alt + M | Toggle master mute. Zinc tries Ctrl + Alt + F9 if M is taken |
+| Ctrl + Alt + ↑ / ↓ | Adjust output volume |
+| Ctrl + Alt + ← / → | Adjust the foreground app |
+| Ctrl + F | Search the mixer |
+| Shift + mouse wheel | Adjust a slider in 1% steps |
 
-Swap left and middle click in Settings. Settings lists active shortcuts. If Ctrl + Alt + M is busy, Zinc tries Ctrl + Alt + F9 for mute.
+## Install
 
-## Equalizer
+Exit Zinc from the tray before upgrading. Setup installs for your account and starts Zinc in the tray at sign-in by default. For portable use, extract the ZIP and keep `Zinc.portable` beside `Zinc.exe`.
 
-[View the equalizer](docs/equalizer.png)\n\nChoose Flat, Bass, Voice, Games, Night or Music and play a demo or the first 15 seconds of a 16-bit PCM WAV. Restart playback to hear new settings. Each output remembers its profile.
+The packages are unsigned. [SHA-256 checksums](https://github.com/kxtfn/zinc/releases/download/v0.5.2/SHA256SUMS.txt) are available for both. Apps with explicit routing may stay on their original output.
 
-**System-wide EQ requires [Equalizer APO](https://sourceforge.net/projects/equalizerapo/).** Export the file, add an Include for `Zinc-EQ.txt` in the APO editor, then enable automatic export in Zinc if desired. All endpoints using the same Include share the currently exported curve. Zinc never edits your main APO configuration.
+<details>
+<summary>Build from source</summary>
 
-## Build
-
-Use stable Rust for Windows x64 MSVC, the Windows SDK and optionally Inno Setup 6.
+Use stable Rust for Windows x64 MSVC, the Windows SDK and Inno Setup 6 for packaging.
 
 ```powershell
-cargo fmt --all -- --check
-cargo clippy --locked --release --all-targets -- -D warnings
 cargo test --locked --release
 cargo build --locked --release
-.\target\release\zinc.exe
+.\installer\build.ps1
 ```
 
-Run `.\installer\build.ps1` to produce the installer, portable ZIP and checksums in `dist`. Use `.\installer\build.ps1 -SmokeTest` to verify extraction in a temporary build directory without creating shortcuts or uninstall entries.
+</details>
 
-| Module | Responsibility |
-| --- | --- |
-| [audio.rs](src/audio.rs) | Core Audio enumeration, device roles, volume and meter readings |
-| [tray.rs](src/tray.rs) | Tray icon, popup menu, global shortcuts and switch notifications |
-| [eq.rs](src/eq.rs) | Biquads, presets, preview player and APO export |
-| [ui.rs](src/ui.rs) · [theme.rs](src/theme.rs) | Panel, scenes, layout and theme tokens |
-| [logo.rs](src/logo.rs) · [build.rs](build.rs) | Zn cell artwork, application icon and version resources |
+Graphite draws on the [Argus 0.9.1 palette](https://github.com/Ray-lea/Argus/blob/v0.9.1/resources/theme.json) with solid surfaces and a Windows accent.
 
-Graphite uses the neutral surfaces and chart colors of [Argus 0.9.1](https://github.com/Ray-lea/Argus/blob/v0.9.1/resources/theme.json). Zinc composites the panel colors on a solid background and reads the Windows accent at launch.
-
-## Preview limitations
-
-Direct default-device switching relies on an undocumented Windows interface. Zinc reads back the selected roles and attempts to restore the previous devices on failure. Apps with explicit routing or exclusive streams can remain on the old output. Hardware combinations still need testing. See the [verification checklist](docs/verification.md).
-
-[Report a bug](https://github.com/kxtfn/zinc/issues/new?template=bug_report.md) · [Radon](https://github.com/kxtfn/radon) · [Iridium](https://github.com/kxtfn/iridium)
+[Changelog](CHANGELOG.md) · [Report a bug](https://github.com/kxtfn/zinc/issues/new?template=bug_report.md) · [Radon](https://github.com/kxtfn/radon) · [Iridium](https://github.com/kxtfn/iridium)

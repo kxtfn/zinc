@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.2 — 2026-12-20
+
+- Open Zinc at the bottom right of the tray monitor on the first click after sign-in and on subsequent clicks.
+- Keep the mixer above the taskbar as its height changes. Move it manually to release the corner until the next tray opening.
+- Refresh the README with the new themes, tray controls and shortcuts.
+
 ## 0.5.1 — 2026-12-20
 
 - Update Graphite Light and Dark with neutral panels, text and chart colors based on the [Argus 0.9.1 palette](https://github.com/Ray-lea/Argus/blob/v0.9.1/resources/theme.json).

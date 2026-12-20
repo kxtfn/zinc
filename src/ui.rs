@@ -119,6 +119,7 @@ pub struct App {
     icons: icons::Cache,
     layout: Option<(usize, usize)>,
     pin: bool,
+    anchor: tray::Anchor,
     caption: Option<(isize, bool, egui::Color32)>,
     query: String,
     history: std::collections::VecDeque<f32>,
@@ -140,6 +141,7 @@ impl App {
             visible: !hidden,
             wake: hidden.then_some(wake),
             hwnd: 0,
+            tray_area: None,
             tray: 0,
             has_icon: false,
             hotkeys: [false; 7],
@@ -214,6 +216,7 @@ impl App {
             icons: icons::Cache::new(cc.egui_ctx.clone()),
             layout: None,
             pin: false,
+            anchor: Default::default(),
             caption: None,
             query: String::new(),
             history: Default::default(),
@@ -1386,7 +1389,14 @@ impl eframe::App for App {
             && let RawWindowHandle::Win32(w) = h.as_raw()
         {
             let hwnd = w.hwnd.get();
-            self.state.lock().unwrap().hwnd = hwnd;
+            let (visible, area) = {
+                let mut s = self.state.lock().unwrap();
+                s.hwnd = hwnd;
+                (s.visible, s.tray_area.take())
+            };
+            if visible {
+                self.anchor.update(HWND(hwnd as _), area);
+            }
             let dark = self.settings.dark;
             let bg = match (dark, self.settings.instrument) {
                 (true, false) => theme::DARK.bg,
@@ -1498,6 +1508,14 @@ impl eframe::App for App {
                 }
             }
             let frame = ctx.cumulative_frame_nr();
+            if frame == 10 {
+                let hwnd = self.state.lock().unwrap().hwnd;
+                let mut rect = RECT::default();
+                unsafe {
+                    let _ = GetWindowRect(HWND(hwnd as _), &mut rect);
+                }
+                let _ = std::fs::write("target/tray-first.txt", format!("{rect:?}"));
+            }
             if frame == 14 {
                 let state = self.state.clone();
                 std::thread::spawn(move || {
@@ -1516,13 +1534,36 @@ impl eframe::App for App {
                         let _ = PostMessageW(Some(HWND(t as _)), WM_HOTKEY, WPARAM(1), LPARAM(0));
                         std::thread::sleep(Duration::from_millis(220));
                         let hidden = !IsWindowVisible(HWND(h as _)).as_bool();
-                        tray::post(t, WM_APP + 2);
+                        let _ = PostMessageW(
+                            Some(HWND(t as _)),
+                            tray::CALLBACK,
+                            WPARAM(1),
+                            LPARAM(WM_LBUTTONUP as isize),
+                        );
                         std::thread::sleep(Duration::from_millis(220));
                         let shown = IsWindowVisible(HWND(h as _)).as_bool();
+                        let mut rect = RECT::default();
+                        let _ = GetWindowRect(HWND(h as _), &mut rect);
+                        let mut info = windows::Win32::Graphics::Gdi::MONITORINFO {
+                            cbSize: std::mem::size_of::<windows::Win32::Graphics::Gdi::MONITORINFO>(
+                            ) as _,
+                            ..Default::default()
+                        };
+                        use windows::Win32::Graphics::Gdi::{
+                            GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MonitorFromWindow,
+                        };
+                        let _ = GetMonitorInfoW(
+                            MonitorFromWindow(HWND(h as _), MONITOR_DEFAULTTONEAREST),
+                            &mut info,
+                        );
+                        let gap = (
+                            info.rcWork.right - rect.right,
+                            info.rcWork.bottom - rect.bottom,
+                        );
                         let _ = std::fs::write(
                             "target/tray-check.txt",
                             format!(
-                                "tray={t} hidden={hidden} restored={shown} icon={}",
+                                "tray={t} hidden={hidden} restored={shown} gap={gap:?} icon={}",
                                 state.lock().unwrap().has_icon
                             ),
                         );

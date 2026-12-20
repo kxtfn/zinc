@@ -39,7 +39,7 @@ jobs:
 
   release:
     needs: check
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && github.event.head_commit.message == 'Release Zinc 0.5.1'))
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish) || (github.event_name == 'push' && github.event.head_commit.message == 'Release Zinc 0.5.2'))
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -125,6 +125,7 @@ struct Shared {
     tx: Sender<Command>,
     visible: bool,
     hwnd: isize,
+    tray_area: Option<RECT>,
     events: Vec<Event>,
     tray: isize,
     has_icon: bool,

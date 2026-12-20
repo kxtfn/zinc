@@ -9,7 +9,7 @@ static STATE: OnceLock<State> = OnceLock::new();
 static RESTART: OnceLock<u32> = OnceLock::new();
 static ICON: OnceLock<isize> = OnceLock::new();
 static OSD: OnceLock<isize> = OnceLock::new();
-const CALLBACK: u32 = WM_APP + 1;
+pub(super) const CALLBACK: u32 = WM_APP + 1;
 pub fn icon() -> egui::IconData {
     let rgba = crate::logo::rasterize(32);
     egui::IconData {
@@ -65,25 +65,37 @@ fn notify(h: HWND, op: NOTIFY_ICON_MESSAGE) -> bool {
         Shell_NotifyIconW(op, &n).as_bool()
     }
 }
-fn position(h: HWND, osd: bool) {
+fn cursor_area() -> Option<RECT> {
     unsafe {
         let mut p = POINT::default();
+        // If the input desktop is unavailable, (0,0) belongs to the primary monitor.
         let _ = GetCursorPos(&mut p);
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as _,
             ..Default::default()
         };
+        GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut info)
+            .as_bool()
+            .then_some(info.rcWork)
+    }
+}
+fn corner(area: RECT, r: RECT) -> (i32, i32) {
+    (
+        (area.right - r.right + r.left - 14).max(area.left),
+        (area.bottom - r.bottom + r.top - 14).max(area.top),
+    )
+}
+fn position(h: HWND, area: RECT, osd: bool) {
+    unsafe {
         let mut r = RECT::default();
-        if GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut info).as_bool()
-            && GetWindowRect(h, &mut r).is_ok()
-        {
-            let w = info.rcWork;
-            let x = (w.right - (r.right - r.left) - 14).max(w.left);
-            let y = if osd {
-                w.top + 22
-            } else {
-                (w.bottom - (r.bottom - r.top) - 14).max(w.top)
-            };
+        if GetWindowRect(h, &mut r).is_err() {
+            return;
+        }
+        let (x, mut y) = corner(area, r);
+        if osd {
+            y = area.top + 22;
+        }
+        if (x, y) != (r.left, r.top) {
             let _ = SetWindowPos(
                 h,
                 None,
@@ -96,9 +108,63 @@ fn position(h: HWND, osd: bool) {
         }
     }
 }
+/// Keep the corner fixed across automatic height changes, but release it on a manual move.
+#[derive(Default)]
+pub struct Anchor(Option<(RECT, RECT)>);
+impl Anchor {
+    pub fn update(&mut self, h: HWND, requested: Option<RECT>) {
+        let area = if let Some(work) = requested {
+            work
+        } else if let Some((work, last)) = self.0 {
+            let mut r = RECT::default();
+            unsafe {
+                if IsIconic(h).as_bool() || GetWindowRect(h, &mut r).is_err() {
+                    return;
+                }
+                if IsZoomed(h).as_bool() || (r.left, r.top) != (last.left, last.top) {
+                    self.0 = None;
+                    return;
+                }
+            }
+            if r == last {
+                return;
+            }
+            work
+        } else {
+            return;
+        };
+        position(h, area, false);
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(h, &mut r) }.is_ok() {
+            self.0 = Some((area, r));
+        }
+    }
+}
+#[test]
+fn respects_work_area_on_left_monitor() {
+    let area = RECT {
+        left: -1920,
+        top: 40,
+        right: 0,
+        bottom: 1040,
+    };
+    let mut r = RECT {
+        left: 100,
+        top: 100,
+        right: 600,
+        bottom: 500,
+    };
+    assert_eq!(corner(area, r), (-514, 626));
+    r.bottom += 150;
+    assert_eq!(corner(area, r), (-514, 476));
+    r.bottom = 1500;
+    assert_eq!(corner(area, r), (-514, 40));
+}
 pub fn show(state: &State, yes: bool) {
     unsafe {
+        let area = if yes { cursor_area() } else { None };
         let mut s = state.lock().unwrap();
+        s.tray_area = area;
         s.visible = yes;
         if yes && let Some(w) = s.wake.take() {
             let _ = w.send(());
@@ -113,8 +179,13 @@ pub fn show(state: &State, yes: bool) {
             return;
         }
         if yes {
-            position(h, false);
+            if let Some(work) = area {
+                position(h, work, false);
+            }
             let _ = ShowWindow(h, SW_RESTORE);
+            if let Some(work) = area {
+                position(h, work, false);
+            }
             let _ = SetForegroundWindow(h);
         } else {
             let _ = ShowWindow(h, SW_HIDE);
@@ -315,10 +386,15 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 if let Some(&v) = OSD.get() {
                     let popup = HWND(v as _);
                     let s = state.lock().unwrap();
-                    position(popup, true);
+                    let area = cursor_area();
+                    if let Some(work) = area {
+                        position(popup, work, true);
+                    }
                     osd::update(popup, &s);
                     drop(s);
-                    position(popup, true);
+                    if let Some(work) = area {
+                        position(popup, work, true);
+                    }
                     let _ = ShowWindow(popup, SW_SHOWNOACTIVATE);
                     SetTimer(Some(h), 2, 1400, None);
                 }
@@ -392,6 +468,11 @@ pub fn run(state: State) {
         state.lock().unwrap().tray = h.0 as isize;
         keys(h, &state);
         SetTimer(Some(h), 1, 1800, None);
+        if std::env::var("ZINC_UI_TEST").as_deref() == Ok("docs")
+            && state.lock().unwrap().wake.is_some()
+        {
+            let _ = PostMessageW(Some(h), CALLBACK, WPARAM(1), LPARAM(WM_LBUTTONUP as isize));
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             let _ = TranslateMessage(&msg);
