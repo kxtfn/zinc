@@ -62,9 +62,3 @@ cargo test --locked --release
 cargo build --locked --release
 .\installer\build.ps1
 ```
-
-</details>
-
-Graphite draws on the [Argus 0.9.1 palette](https://github.com/Ray-lea/Argus/blob/v0.9.1/resources/theme.json) with solid surfaces and a Windows accent.
-
-[Changelog](CHANGELOG.md) · [Report a bug](https://github.com/kxtfn/zinc/issues/new?template=bug_report.md) · [Radon](https://github.com/kxtfn/radon) · [Iridium](https://github.com/kxtfn/iridium)
